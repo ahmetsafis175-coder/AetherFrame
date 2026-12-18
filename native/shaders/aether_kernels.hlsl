@@ -1,0 +1,464 @@
+// aether_kernels.hlsl -- AETHERFRAME native engine: every compute kernel of the frame-generation pipeline.
+//
+// One source, two uses:
+//   * Windows: compiled at run time with D3DCompile (cs_5_0, entry points CS_<name>) and run on any D3D11 GPU.
+//   * CPU reference: compiled as C++ through cpu_ref/hlsl_shim.h, so the kernel maths can be verified against the
+//     Python engine on any machine. (That is how this file was tested; see README.)
+//
+// Style rules that keep the file valid HLSL *and* C++: no swizzles, no groupshared, no UAV reads on textures
+// (only structured buffers are read/written in place), one thread per output element.
+//
+// Resource slots (the host binds what each kernel needs and nothing else):
+//   t0..t4  Texture2D<float4>            read-only inputs
+//   u0,u1   RWTexture2D<float4>          outputs
+//   u2..u4  RWStructuredBuffer<int>      B0 = splat numerators, B1 = splat denominators, B2 = scene-cut scratch
+//   b0      Params { gDim, gDim2, gF, gI }
+//
+// Conventions identical to the Python engine: flow F(x) is the displacement so that A(x) ~ B(x + F(x));
+// integer pixel coordinates are pixel centres; luminance is computed from logical (R,G,B).
+#include "aether_tables.hlsli"
+
+#ifndef __cplusplus
+Texture2D<float4> T0 : register(t0);
+Texture2D<float4> T1 : register(t1);
+Texture2D<float4> T2 : register(t2);
+Texture2D<float4> T3 : register(t3);
+Texture2D<float4> T4 : register(t4);
+RWTexture2D<float4> U0 : register(u0);
+RWTexture2D<float4> U1 : register(u1);
+RWStructuredBuffer<int> B0 : register(u2);
+RWStructuredBuffer<int> B1 : register(u3);
+RWStructuredBuffer<int> B2 : register(u4);
+cbuffer Params : register(b0) {
+  int2 gDim;     // threads to run (= size of the output)
+  int2 gDim2;    // secondary size (source of a resize, flow-resolution for the full-resolution kernels, ...)
+  float4 gF;     // float parameters, meaning per kernel
+  int4 gI;       // int parameters, meaning per kernel
+};
+#define AE_KERNEL(name) \
+  [numthreads(8, 8, 1)] void CS_##name(uint3 id : SV_DispatchThreadID) { \
+    if (id.x >= (uint)gDim.x || id.y >= (uint)gDim.y) return; \
+    k_##name(int2((int)id.x, (int)id.y)); }
+#else
+#define AE_KERNEL(name)
+#endif
+
+#define NUM_S 16384.0    // fixed-point scale of splat numerators (flow px * weight); sums stay far below 2^31
+#define DEN_S 1048576.0  // fixed-point scale of splat denominators (weight); resolution 1e-6
+
+// ------------------------------------------------------------------------------------------------ helpers
+int r101(int i, int n) {            // BORDER_REFLECT_101 (OpenCV default for Sobel / Gaussian / pyrDown)
+  if (n <= 1) return 0;
+  for (int k = 0; k < 4; k++) {
+    if (i < 0) i = -i;
+    else if (i >= n) i = 2 * n - 2 - i;
+    else break;
+  }
+  return clamp(i, 0, n - 1);
+}
+float4 ldc(Texture2D<float4> t, int2 sz, int x, int y) {      // load with clamp-to-edge (BORDER_REPLICATE)
+  return t.Load(int3(clamp(x, 0, sz.x - 1), clamp(y, 0, sz.y - 1), 0));
+}
+float4 bilc(Texture2D<float4> t, int2 sz, float2 p) {         // bilinear, clamp-to-edge, integer coords = pixel centres
+  float px = clamp(p.x, -4.0, (float)sz.x + 4.0);
+  float py = clamp(p.y, -4.0, (float)sz.y + 4.0);
+  float fx = floor(px), fy = floor(py);
+  float ax = px - fx, ay = py - fy;
+  int x0 = (int)fx, y0 = (int)fy;
+  float4 a = ldc(t, sz, x0, y0), b = ldc(t, sz, x0 + 1, y0);
+  float4 c = ldc(t, sz, x0, y0 + 1), d = ldc(t, sz, x0 + 1, y0 + 1);
+  return lerp(lerp(a, b, ax), lerp(c, d, ax), ay);
+}
+float4 resize_bil(Texture2D<float4> t, int2 srcSz, int2 dstSz, int2 p) {   // cv2.resize(INTER_LINEAR) sample for dst pixel p
+  float sx = (float)srcSz.x / (float)dstSz.x, sy = (float)srcSz.y / (float)dstSz.y;
+  return bilc(t, srcSz, float2(((float)p.x + 0.5) * sx - 0.5, ((float)p.y + 0.5) * sy - 0.5));
+}
+float luma(float4 c) { return 0.299 * c.x + 0.587 * c.y + 0.114 * c.z; }
+
+// ------------------------------------------------------------------------------------------------ 1. luminance + pyramid
+// luma_down: T0 = BGRA8 frame -> U0.x = luminance box-averaged by gI.x (factor s), size gDim = (W/s, H/s)
+void k_luma_down(int2 p) {
+  int s = gI.x;
+  float acc = 0.0;
+  for (int j = 0; j < s; j++)
+    for (int i = 0; i < s; i++)
+      acc += luma(T0.Load(int3(p.x * s + i, p.y * s + j, 0)));
+  U0[p] = float4(acc / (float)(s * s), 0.0, 0.0, 0.0);
+}
+AE_KERNEL(luma_down)
+
+// thumb_down: T0 = BGRA8 frame -> U0 = (R,G,B,0) averaged over gI.x x gI.x boxes (the scene-cut thumbnail, ~64 px wide)
+void k_thumb_down(int2 p) {
+  int s = gI.x;
+  float4 acc = float4(0.0, 0.0, 0.0, 0.0);
+  for (int j = 0; j < s; j++)
+    for (int i = 0; i < s; i++)
+      acc = acc + T0.Load(int3(p.x * s + i, p.y * s + j, 0));
+  acc = acc / (float)(s * s);
+  U0[p] = float4(acc.x, acc.y, acc.z, 0.0);
+}
+AE_KERNEL(thumb_down)
+
+// pyr_down: cv2.pyrDown. T0 (size gDim2) -> U0 (size gDim), all four lanes
+static const float PK[5] = { 0.0625, 0.25, 0.375, 0.25, 0.0625 };
+void k_pyr_down(int2 p) {
+  float4 acc = float4(0.0, 0.0, 0.0, 0.0);
+  for (int n = 0; n < 5; n++) {
+    int yy = r101(2 * p.y + n - 2, gDim2.y);
+    for (int m = 0; m < 5; m++) {
+      int xx = r101(2 * p.x + m - 2, gDim2.x);
+      acc = acc + T0.Load(int3(xx, yy, 0)) * (PK[m] * PK[n]);
+    }
+  }
+  U0[p] = acc;
+}
+AE_KERNEL(pyr_down)
+
+// fill: U0 = gF
+void k_fill(int2 p) { U0[p] = gF; }
+AE_KERNEL(fill)
+
+// ------------------------------------------------------------------------------------------------ 2. separable Gaussian
+// blur_h / blur_v: T0 -> U0 (same size). gI.x = 0: sigma 2 (17 taps), 1: sigma 0.7 (7 taps). BORDER_REFLECT_101.
+float4 blur_dir(int2 p, int dx, int dy) {
+  float4 acc = float4(0.0, 0.0, 0.0, 0.0);
+  if (gI.x == 0) {
+    for (int k = -G_SIGMA2_R; k <= G_SIGMA2_R; k++)
+      acc = acc + T0.Load(int3(r101(p.x + k * dx, gDim.x), r101(p.y + k * dy, gDim.y), 0)) * G_SIGMA2[k + G_SIGMA2_R];
+  } else {
+    for (int k = -G_SIGMA07_R; k <= G_SIGMA07_R; k++)
+      acc = acc + T0.Load(int3(r101(p.x + k * dx, gDim.x), r101(p.y + k * dy, gDim.y), 0)) * G_SIGMA07[k + G_SIGMA07_R];
+  }
+  return acc;
+}
+void k_blur_h(int2 p) { U0[p] = blur_dir(p, 1, 0); }
+AE_KERNEL(blur_h)
+void k_blur_v(int2 p) { U0[p] = blur_dir(p, 0, 1); }
+AE_KERNEL(blur_v)
+
+// ------------------------------------------------------------------------------------------------ 3. Lucas-Kanade step
+// lk_warp: T0 = B (gray in .x), T1 = flow (.xy) -> U0.x = B(x + flow)
+void k_lk_warp(int2 p) {
+  float4 f = T1.Load(int3(p.x, p.y, 0));
+  float4 v = bilc(T0, gDim, float2((float)p.x + f.x, (float)p.y + f.y));
+  U0[p] = float4(v.x, 0.0, 0.0, 0.0);
+}
+AE_KERNEL(lk_warp)
+
+// Sobel 3x3 scaled by 1/8 on the .x lane, reflect-101 borders: returns (d/dx, d/dy)
+float2 sobel(Texture2D<float4> t, int2 sz, int2 p) {
+  float v[9];
+  for (int j = 0; j < 3; j++)
+    for (int i = 0; i < 3; i++)
+      v[j * 3 + i] = t.Load(int3(r101(p.x + i - 1, sz.x), r101(p.y + j - 1, sz.y), 0)).x;
+  float gx = (v[2] + 2.0 * v[5] + v[8]) - (v[0] + 2.0 * v[3] + v[6]);
+  float gy = (v[6] + 2.0 * v[7] + v[8]) - (v[0] + 2.0 * v[1] + v[2]);
+  return float2(gx * 0.125, gy * 0.125);
+}
+// lk_prod: T0 = A gray, T1 = warped B gray -> U0 = (ix*ix, ix*iy, iy*iy, -ix*it), U1.x = -iy*it
+void k_lk_prod(int2 p) {
+  float2 ga = sobel(T0, gDim, p), gb = sobel(T1, gDim, p);
+  float ix = 0.5 * (ga.x + gb.x), iy = 0.5 * (ga.y + gb.y);
+  float it = T1.Load(int3(p.x, p.y, 0)).x - T0.Load(int3(p.x, p.y, 0)).x;
+  U0[p] = float4(ix * ix, ix * iy, iy * iy, -ix * it);
+  U1[p] = float4(-iy * it, 0.0, 0.0, 0.0);
+}
+AE_KERNEL(lk_prod)
+
+// lk_solve: T0 = blurred products A, T1 = blurred products B, T2 = flow in.
+// U0 = (flow + step, confidence, 0), U1 = confidence-weighted flow for the smoothing pass (fx*cw, fy*cw, cw, 0)
+// gF = (reg, conf_k, max_step)
+void k_lk_solve(int2 p) {
+  float4 a = T0.Load(int3(p.x, p.y, 0)), b = T1.Load(int3(p.x, p.y, 0)), f = T2.Load(int3(p.x, p.y, 0));
+  float sxx = a.x, sxy = a.y, syy = a.z, bx = a.w, by = b.x;
+  float det0 = sxx * syy - sxy * sxy;
+  float tr = sxx + syy;
+  float lam = 0.5 * (tr - sqrt(max(tr * tr - 4.0 * det0, 0.0)));
+  float conf = lam / (lam + gF.y);
+  sxx = sxx + gF.x;
+  syy = syy + gF.x;
+  float det = sxx * syy - sxy * sxy;
+  float du = (syy * bx - sxy * by) / det;
+  float dv = (sxx * by - sxy * bx) / det;
+  du = clamp(du, -gF.z, gF.z);
+  dv = clamp(dv, -gF.z, gF.z);
+  float fx = f.x + du, fy = f.y + dv;
+  float cw = conf + 1.0e-3;
+  U0[p] = float4(fx, fy, conf, 0.0);
+  U1[p] = float4(fx * cw, fy * cw, cw, 0.0);
+}
+AE_KERNEL(lk_solve)
+
+// lk_mix: T0 = (flow, conf), T1 = Gaussian-blurred smoothing buffer -> U0 = low-confidence pixels borrow neighbours' flow
+void k_lk_mix(int2 p) {
+  float4 f = T0.Load(int3(p.x, p.y, 0)), s = T1.Load(int3(p.x, p.y, 0));
+  float m = (1.0 - f.z) * 0.85;
+  float smx = s.x / s.z, smy = s.y / s.z;
+  U0[p] = float4((1.0 - m) * f.x + m * smx, (1.0 - m) * f.y + m * smy, 0.0, 0.0);
+}
+AE_KERNEL(lk_mix)
+
+// 3x3 median of the two flow lanes with replicate borders (cv2.medianBlur)
+#define SWP(a, b) { float t_ = min(a, b); b = max(a, b); a = t_; }
+float med9(float v[9]) {
+  SWP(v[1], v[2]) SWP(v[4], v[5]) SWP(v[7], v[8])
+  SWP(v[0], v[1]) SWP(v[3], v[4]) SWP(v[6], v[7])
+  SWP(v[1], v[2]) SWP(v[4], v[5]) SWP(v[7], v[8])
+  SWP(v[0], v[3]) SWP(v[5], v[8]) SWP(v[4], v[7])
+  SWP(v[3], v[6]) SWP(v[1], v[4]) SWP(v[2], v[5])
+  SWP(v[4], v[7]) SWP(v[4], v[2]) SWP(v[6], v[4])
+  SWP(v[4], v[2])
+  return v[4];
+}
+void k_median3(int2 p) {
+  float vx[9], vy[9];
+  for (int j = 0; j < 3; j++)
+    for (int i = 0; i < 3; i++) {
+      float4 c = ldc(T0, gDim, p.x + i - 1, p.y + j - 1);
+      vx[j * 3 + i] = c.x;
+      vy[j * 3 + i] = c.y;
+    }
+  U0[p] = float4(med9(vx), med9(vy), 0.0, 0.0);
+}
+AE_KERNEL(median3)
+
+// flow_up: T0 = coarse flow (size gDim2) -> U0 = bilinear x2 upsample, values multiplied by gF.x (= 2)
+void k_flow_up(int2 p) {
+  float4 v = resize_bil(T0, gDim2, gDim, p);
+  U0[p] = float4(v.x * gF.x, v.y * gF.x, 0.0, 0.0);
+}
+AE_KERNEL(flow_up)
+
+// ------------------------------------------------------------------------------------------------ 4. projection to time t
+// proj_weight: T0 = gray A, T1 = gray B, T2 = F01, T3 = F10 -> U0 = (w0, w1, 0, 0), w = exp(-alpha*|photometric error| + gamma*|flow|)
+// gF = (alpha, gamma)
+void k_proj_weight(int2 p) {
+  float4 f01 = T2.Load(int3(p.x, p.y, 0)), f10 = T3.Load(int3(p.x, p.y, 0));
+  float g0 = T0.Load(int3(p.x, p.y, 0)).x, g1 = T1.Load(int3(p.x, p.y, 0)).x;
+  float w1v = bilc(T1, gDim, float2((float)p.x + f01.x, (float)p.y + f01.y)).x;
+  float w0v = bilc(T0, gDim, float2((float)p.x + f10.x, (float)p.y + f10.y)).x;
+  float z0 = -gF.x * abs(g0 - w1v) + gF.y * sqrt(f01.x * f01.x + f01.y * f01.y);
+  float z1 = -gF.x * abs(g1 - w0v) + gF.y * sqrt(f10.x * f10.x + f10.y * f10.y);
+  U0[p] = float4(exp(z0), exp(z1), 0.0, 0.0);
+}
+AE_KERNEL(proj_weight)
+
+// bilinear forward splat of 4 values with weight `wgt` to p + disp (fixed-point atomics: order independent, deterministic)
+void splat_one(int2 p, int2 sz, float2 disp, float4 val, float wgt) {
+  float tx = (float)p.x + disp.x, ty = (float)p.y + disp.y;
+  if (!(abs(tx) < 1.0e5) || !(abs(ty) < 1.0e5)) return;
+  float fx0 = floor(tx), fy0 = floor(ty);
+  float ax = tx - fx0, ay = ty - fy0;
+  int x0 = (int)fx0, y0 = (int)fy0;
+  for (int j = 0; j < 2; j++) {
+    for (int i = 0; i < 2; i++) {
+      int xi = x0 + i, yi = y0 + j;
+      if (xi < 0 || xi >= sz.x || yi < 0 || yi >= sz.y) continue;
+      float bw = (i == 0 ? 1.0 - ax : ax) * (j == 0 ? 1.0 - ay : ay);
+      float ww = wgt * bw;
+      int idx = yi * sz.x + xi;
+      InterlockedAdd(B1[idx], (int)floor(ww * DEN_S + 0.5));
+      InterlockedAdd(B0[idx * 4 + 0], (int)floor(val.x * ww * NUM_S + 0.5));
+      InterlockedAdd(B0[idx * 4 + 1], (int)floor(val.y * ww * NUM_S + 0.5));
+      InterlockedAdd(B0[idx * 4 + 2], (int)floor(val.z * ww * NUM_S + 0.5));
+      InterlockedAdd(B0[idx * 4 + 3], (int)floor(val.w * ww * NUM_S + 0.5));
+    }
+  }
+}
+// splat: T0 = F01, T1 = F10, T2 = weights; gF.x = t.  Both flow fields are splatted to time t:
+// F01 moves by t*F01 carrying (-t*F01, (1-t)*F01);  F10 moves by (1-t)*F10 carrying (t*F10, -(1-t)*F10)
+void k_splat(int2 p) {
+  float t = gF.x;
+  float4 f01 = T0.Load(int3(p.x, p.y, 0)), f10 = T1.Load(int3(p.x, p.y, 0)), w = T2.Load(int3(p.x, p.y, 0));
+  splat_one(p, gDim, float2(t * f01.x, t * f01.y), float4(-t * f01.x, -t * f01.y, (1.0 - t) * f01.x, (1.0 - t) * f01.y), w.x);
+  splat_one(p, gDim, float2((1.0 - t) * f10.x, (1.0 - t) * f10.y), float4(t * f10.x, t * f10.y, -(1.0 - t) * f10.x, -(1.0 - t) * f10.y), w.y);
+}
+AE_KERNEL(splat)
+
+// splat_resolve: B0/B1 -> U0 = (flow t->0, flow t->1) * valid, U1.x = valid.   gF.x = minimum denominator
+void k_splat_resolve(int2 p) {
+  int idx = p.y * gDim.x + p.x;
+  float den = (float)B1[idx] / DEN_S;
+  float valid = den > gF.x ? 1.0 : 0.0;
+  float inv = valid > 0.5 ? (1.0 / (den * NUM_S)) : 0.0;
+  U0[p] = float4((float)B0[idx * 4 + 0] * inv, (float)B0[idx * 4 + 1] * inv, (float)B0[idx * 4 + 2] * inv, (float)B0[idx * 4 + 3] * inv);
+  U1[p] = float4(valid, 0.0, 0.0, 0.0);
+}
+AE_KERNEL(splat_resolve)
+
+// push-pull hole filling. pp_top: T0 = numerators, T1 = denominators of the coarsest level -> U0 = their ratio
+void k_pp_top(int2 p) {
+  float4 n = T0.Load(int3(p.x, p.y, 0));
+  float d = max(T1.Load(int3(p.x, p.y, 0)).x, 1.0e-6);
+  U0[p] = n / d;
+}
+AE_KERNEL(pp_top)
+// pp_up: T0 = estimate of the coarser level (size gDim2), T1/T2 = numerators/denominators of this level -> U0
+void k_pp_up(int2 p) {
+  float4 up = resize_bil(T0, gDim2, gDim, p);
+  float4 n = T1.Load(int3(p.x, p.y, 0));
+  float d = T2.Load(int3(p.x, p.y, 0)).x;
+  float conf = clamp(d * 4.0, 0.0, 1.0);
+  float4 own = n / max(d, 1.0e-6);
+  U0[p] = lerp(up, own, conf);
+}
+AE_KERNEL(pp_up)
+
+// occl_cues: T0 = F01, T1 = F10, T2 = projected flows (ft0, ft1) -> U0 = (c0, c1): does the flow at the sampled source point
+// agree with the projected one? (large = occluded / unreliable)
+void k_occl_cues(int2 p) {
+  float4 ft = T2.Load(int3(p.x, p.y, 0));
+  float4 a = bilc(T0, gDim, float2((float)p.x + ft.x, (float)p.y + ft.y));
+  float4 b = bilc(T1, gDim, float2((float)p.x + ft.z, (float)p.y + ft.w));
+  float ex = a.x - (ft.z - ft.x), ey = a.y - (ft.w - ft.y);
+  float fx = b.x - (ft.x - ft.z), fy = b.y - (ft.y - ft.w);
+  U0[p] = float4(sqrt(ex * ex + ey * ey), sqrt(fx * fx + fy * fy), 0.0, 0.0);
+}
+AE_KERNEL(occl_cues)
+
+// ------------------------------------------------------------------------------------------------ 5. static HUD mask, scene cut
+// static_diff: T0, T1 = the two BGRA8 frames -> U0.x = 1 where both are (nearly) pixel identical. gF.x = threshold in 0..255 units
+void k_static_diff(int2 p) {
+  float4 a = T0.Load(int3(p.x, p.y, 0)), b = T1.Load(int3(p.x, p.y, 0));
+  float d = max(abs(a.x - b.x), max(abs(a.y - b.y), abs(a.z - b.z))) * 255.0;
+  U0[p] = float4(d <= gF.x + 0.01 ? 1.0 : 0.0, 0.0, 0.0, 0.0);
+}
+AE_KERNEL(static_diff)
+
+// cut_rows: T0/T1 = RGB thumbnails of frame A/B (size gDim2). One thread per row -> B2[1 + row] = sum of mean-over-channels |a-b| * 65536
+void k_cut_rows(int2 p) {
+  float acc = 0.0;
+  for (int x = 0; x < gDim2.x; x++) {
+    float4 a = T0.Load(int3(x, p.x, 0)), b = T1.Load(int3(x, p.x, 0));
+    acc += (abs(a.x - b.x) + abs(a.y - b.y) + abs(a.z - b.z)) * (1.0 / 3.0);
+  }
+  B2[1 + p.x] = (int)floor(acc * 65536.0 + 0.5);
+}
+AE_KERNEL(cut_rows)
+// cut_final: one thread: B2[0] = 1 if the mean absolute luminance difference exceeds gF.x (gI.x = rows)
+void k_cut_final(int2 p) {
+  float acc = 0.0;
+  for (int r = 0; r < gI.x; r++) acc += (float)B2[1 + r] / 65536.0;
+  float mean = acc / (float)(gDim2.x * gDim2.y);
+  B2[0] = mean > gF.x ? 1 : 0;
+}
+AE_KERNEL(cut_final)
+
+// ------------------------------------------------------------------------------------------------ 6. synthesis at full resolution
+// synth: T0 = frame A, T1 = frame B (BGRA8), T2 = projected flows (flow-res), T3 = occlusion cues (flow-res), T4 = static mask.
+// U0 = output (RGBA8). gDim = output size, gDim2 = flow-res size, gF = (t, occl_sigma)
+void k_synth(int2 p) {
+  float4 src = T0.Load(int3(p.x, p.y, 0));
+  if (B2[0] != 0) { U0[p] = float4(src.x, src.y, src.z, 1.0); return; }     // scene cut: do not ghost, show the real frame
+  float t = gF.x;
+  float4 ft = resize_bil(T2, gDim2, gDim, p);
+  float4 cc = resize_bil(T3, gDim2, gDim, p);
+  float ux = (float)gDim.x / (float)gDim2.x, uy = (float)gDim.y / (float)gDim2.y;
+  float4 i0 = bilc(T0, gDim, float2((float)p.x + ft.x * ux, (float)p.y + ft.y * uy));
+  float4 i1 = bilc(T1, gDim, float2((float)p.x + ft.z * ux, (float)p.y + ft.w * uy));
+  float s2 = gF.y * gF.y;
+  float wa = (1.0 - t) * exp(-(cc.x * cc.x) / s2);
+  float wb = t * exp(-(cc.y * cc.y) / s2);
+  float a = (wa + 1.0e-4 * (1.0 - t)) / (wa + wb + 1.0e-4);
+  float sm = T4.Load(int3(p.x, p.y, 0)).x;
+  float r = a * i0.x + (1.0 - a) * i1.x, g = a * i0.y + (1.0 - a) * i1.y, b = a * i0.z + (1.0 - a) * i1.z;
+  U0[p] = float4(sm * src.x + (1.0 - sm) * r, sm * src.y + (1.0 - sm) * g, sm * src.z + (1.0 - sm) * b, 1.0);
+}
+AE_KERNEL(synth)
+
+// ------------------------------------------------------------------------------------------------ 7. utilities
+// blit: T0 = BGRA8 frame -> U0 = RGBA8 (the presenter only ever shows RGBA8 textures)
+void k_blit(int2 p) {
+  float4 c = T0.Load(int3(p.x, p.y, 0));
+  U0[p] = float4(c.x, c.y, c.z, 1.0);
+}
+AE_KERNEL(blit)
+
+// clear_buf: B0[0 .. gI.x) = 0, laid out as a gDim.x-wide 2D grid so that big buffers stay under the 65535-group limit
+void k_clear_buf(int2 p) {
+  int idx = p.y * gDim.x + p.x;
+  if (idx < gI.x) B0[idx] = 0;
+}
+AE_KERNEL(clear_buf)
+
+// ------------------------------------------------------------------------------------------------ 8. upscaling + sharpening
+// Catmull-Rom and Lanczos-2 weights (both written from the textbook definitions)
+float w_cubic(float x) {
+  float a = abs(x);
+  if (a < 1.0) return (1.5 * a - 2.5) * a * a + 1.0;
+  if (a < 2.0) return ((-0.5 * a + 2.5) * a - 4.0) * a + 2.0;
+  return 0.0;
+}
+float w_lanczos2(float x) {
+  float a = abs(x);
+  if (a < 1.0e-4) return 1.0;
+  if (a >= 2.0) return 0.0;
+  float px = 3.14159265 * a;
+  return 2.0 * sin(px) * sin(0.5 * px) / (px * px);
+}
+float4 vmin4(float4 a, float4 b) { return float4(min(a.x, b.x), min(a.y, b.y), min(a.z, b.z), min(a.w, b.w)); }
+float4 vmax4(float4 a, float4 b) { return float4(max(a.x, b.x), max(a.y, b.y), max(a.z, b.z), max(a.w, b.w)); }
+
+// scale: T0 = source (any 8-bit or float format, size gDim2) -> U0 (size gDim, alpha forced to 1).
+// gI.x: 0 nearest | 1 bilinear | 2 bicubic (Catmull-Rom) | 3 Lanczos-2 (4x4 taps, clamped to the range of the 4 nearest
+// source pixels so it cannot ring). Pixel centres are aligned (no half-pixel shift) in every mode.
+void k_scale(int2 p) {
+  float sx = ((float)p.x + 0.5) * (float)gDim2.x / (float)gDim.x - 0.5;
+  float sy = ((float)p.y + 0.5) * (float)gDim2.y / (float)gDim.y - 0.5;
+  float4 r;
+  if (gI.x == 0) {
+    r = ldc(T0, gDim2, (int)floor(sx + 0.5), (int)floor(sy + 0.5));
+  } else if (gI.x == 1) {
+    r = bilc(T0, gDim2, float2(sx, sy));
+  } else {
+    float fx = floor(sx), fy = floor(sy);
+    float ax = sx - fx, ay = sy - fy;
+    int x0 = (int)fx, y0 = (int)fy;
+    float wx[4], wy[4];
+    float sumx = 0.0, sumy = 0.0;
+    for (int k = 0; k < 4; k++) {
+      float d = (float)(k - 1);
+      wx[k] = gI.x == 2 ? w_cubic(d - ax) : w_lanczos2(d - ax);
+      wy[k] = gI.x == 2 ? w_cubic(d - ay) : w_lanczos2(d - ay);
+      sumx += wx[k];
+      sumy += wy[k];
+    }
+    float4 acc = float4(0.0, 0.0, 0.0, 0.0);
+    float4 mn = float4(1.0e9, 1.0e9, 1.0e9, 1.0e9), mx = float4(-1.0e9, -1.0e9, -1.0e9, -1.0e9);
+    for (int j = 0; j < 4; j++) {
+      float4 row = float4(0.0, 0.0, 0.0, 0.0);
+      for (int i = 0; i < 4; i++) {
+        float4 c = ldc(T0, gDim2, x0 + i - 1, y0 + j - 1);
+        row = row + c * wx[i];
+        if (i == 1 || i == 2) {
+          if (j == 1 || j == 2) { mn = vmin4(mn, c); mx = vmax4(mx, c); }
+        }
+      }
+      acc = acc + row * (wy[j] / (sumx * sumy));
+    }
+    if (gI.x == 3) acc = vmin4(vmax4(acc, mn), mx);
+    r = acc;
+  }
+  U0[p] = float4(r.x, r.y, r.z, 1.0);
+}
+AE_KERNEL(scale)
+
+// sharpen: T0 -> U0, same size gDim. gF.x = strength (0..1.5), gF.y = how far past the local min/max the result may go
+// (fraction of the local range; 0 = no halos at all). Unsharp mask on the 4-neighbourhood, limited per channel.
+float sharp1(float c, float n, float s, float e, float w, float k, float over) {
+  float mn = min(min(min(n, s), min(e, w)), c);
+  float mx = max(max(max(n, s), max(e, w)), c);
+  float d = 0.5 * c - 0.125 * (n + s + e + w);           // c minus a light blur of itself
+  float r = c + k * d;
+  float o = over * (mx - mn);
+  return clamp(r, mn - o, mx + o);
+}
+void k_sharpen(int2 p) {
+  float4 c = ldc(T0, gDim, p.x, p.y);
+  float4 n = ldc(T0, gDim, p.x, p.y - 1), s = ldc(T0, gDim, p.x, p.y + 1);
+  float4 e = ldc(T0, gDim, p.x + 1, p.y), w = ldc(T0, gDim, p.x - 1, p.y);
+  float k = gF.x * 4.0, over = gF.y;
+  U0[p] = float4(sharp1(c.x, n.x, s.x, e.x, w.x, k, over), sharp1(c.y, n.y, s.y, e.y, w.y, k, over),
+                 sharp1(c.z, n.z, s.z, e.z, w.z, k, over), 1.0);
+}
+AE_KERNEL(sharpen)

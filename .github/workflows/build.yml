@@ -1,0 +1,165 @@
+# Builds AETHERFRAME for Windows in the cloud and publishes a Release with an installer (Setup.exe) and a portable zip.
+# You do not need Visual Studio or any tool on your own computer: upload the folder to GitHub and this runs by itself.
+name: Build AETHERFRAME for Windows
+
+on:
+  push:
+    branches: [main, master]
+    paths-ignore: ['docs/**', '**.md', 'PUBLISH_AR.md']
+  workflow_dispatch:
+
+permissions:
+  contents: write   # needed to create the Release
+
+concurrency:
+  group: build-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Version
+        shell: pwsh
+        run: |
+          "AE_VERSION=0.1.${{ github.run_number }}" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+
+      - name: Configure (MSVC, x64)
+        shell: pwsh
+        run: |
+          cmake -S native -B build -A x64 -DAE_BUILD_CPU_TOOLS=OFF 2>&1 | Tee-Object -FilePath configure_log.txt
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      # Microsoft's HLSL compiler (fxc) on every kernel, separately: lists ALL shader errors at once with line numbers, no GPU needed.
+      # (The program compiles the same file again at start-up; this step just makes any problem easy to read.)
+      - name: HLSL compile check (every kernel)
+        shell: pwsh
+        continue-on-error: true
+        run: |
+          $fxc = Get-ChildItem "${env:ProgramFiles(x86)}\Windows Kits\10\bin" -Recurse -Filter fxc.exe -ErrorAction SilentlyContinue |
+                 Where-Object { $_.FullName -match '\\x64\\' } | Sort-Object FullName -Descending | Select-Object -First 1
+          if (-not $fxc) { 'fxc.exe was not found on this runner; skipped' | Tee-Object -FilePath shader_check.txt; exit 0 }
+          $src = 'native\shaders\aether_kernels.hlsl'
+          $names = @(Select-String -Path $src -Pattern '^AE_KERNEL\((\w+)\)' | ForEach-Object { $_.Matches[0].Groups[1].Value })
+          $lines = @("fxc: $($fxc.FullName)")
+          $bad = 0
+          foreach ($n in $names) {
+            $out = & $fxc.FullName /nologo /T cs_5_0 /E "CS_$n" /Fo "$env:TEMP\k.cso" $src 2>&1
+            if ($LASTEXITCODE -ne 0) { $bad++; $lines += "FAILED  CS_$n"; $lines += @($out | ForEach-Object { "$_" }) } else { $lines += "ok      CS_$n" }
+          }
+          $lines += "$($names.Count) kernels checked, $bad failed"
+          $lines | Set-Content -Path shader_check.txt -Encoding utf8
+          $lines | ForEach-Object { Write-Host $_ }
+          if ($bad -gt 0 -or $names.Count -eq 0) { exit 1 }
+
+      - name: Build
+        shell: pwsh
+        run: |
+          cmake --build build --config Release --parallel 2>&1 | Tee-Object -FilePath build_log.txt
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Check the exe exists
+        shell: pwsh
+        run: |
+          if (-not (Test-Path build\Release\AETHERFRAME.exe)) { throw 'AETHERFRAME.exe was not produced' }
+          (Get-Item build\Release\AETHERFRAME.exe).Length
+
+      # Real HLSL compilation by Microsoft's compiler + a quality/speed measurement on the software renderer (WARP).
+      # A build server has no real GPU, so the speed number from here means nothing; the quality numbers and "it compiles and runs" do.
+      - name: Self-test on the software renderer (WARP)
+        id: selftest
+        shell: pwsh
+        continue-on-error: true
+        timeout-minutes: 20
+        run: |
+          $exe = Join-Path $PWD 'build\Release\AETHERFRAME.exe'
+          $p = Start-Process -FilePath $exe -ArgumentList '--selftest','--size','360','--warp' -Wait -PassThru -NoNewWindow
+          Write-Host "exit code: $($p.ExitCode)"
+          if (Test-Path aetherframe_selftest.txt) { Get-Content aetherframe_selftest.txt } else { Write-Host 'no report file was written' }
+          exit $p.ExitCode
+
+      - name: Package (portable zip)
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force -Path dist, stage | Out-Null
+          Copy-Item build\Release\AETHERFRAME.exe stage\
+          Copy-Item installer\README_PORTABLE.txt stage\README.txt
+          Compress-Archive -Path stage\* -DestinationPath "dist\AETHERFRAME-portable-$env:AE_VERSION.zip" -Force
+
+      - name: Installer (Inno Setup)
+        shell: pwsh
+        run: |
+          $iscc = Join-Path ${env:ProgramFiles(x86)} 'Inno Setup 6\ISCC.exe'
+          choco upgrade innosetup -y --no-progress   # installs it, or updates an older copy (the script needs Inno Setup 6.3+)
+          if (-not (Test-Path $iscc)) { throw 'Inno Setup is not installed' }
+          & $iscc "/DAppVersion=$env:AE_VERSION" "/DSourceExe=$PWD\build\Release\AETHERFRAME.exe" "/O$PWD\dist" installer\AETHERFRAME.iss
+          if ($LASTEXITCODE -ne 0) { throw "ISCC failed with $LASTEXITCODE" }
+
+      - name: Checksums
+        shell: pwsh
+        working-directory: dist
+        run: |
+          Get-ChildItem -File | Where-Object { $_.Name -ne 'SHA256SUMS.txt' } |
+            ForEach-Object { '{0}  {1}' -f (Get-FileHash $_.FullName -Algorithm SHA256).Hash.ToLower(), $_.Name } |
+            Set-Content -Encoding ascii SHA256SUMS.txt
+          Get-Content SHA256SUMS.txt
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: AETHERFRAME-windows
+          path: dist/*
+          if-no-files-found: error
+
+      # Runs even when something above failed: a short list of the errors (also shown on the run's Summary page) plus the full logs.
+      - name: Diagnostics (errors in one place)
+        if: always()
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force -Path diag | Out-Null
+          foreach ($f in 'configure_log.txt','build_log.txt','shader_check.txt','aetherframe_selftest.txt') { if (Test-Path $f) { Copy-Item $f diag\ } }
+          $errs = @()
+          foreach ($f in 'configure_log.txt','build_log.txt') {
+            if (Test-Path $f) { $errs += @(Select-String -Path $f -Pattern 'error C\d+|error LNK\d+|fatal error|CMake Error|: error ' | ForEach-Object { $_.Line.Trim() }) }
+          }
+          $errs = @($errs | Select-Object -Unique -First 60)
+          if (Test-Path shader_check.txt) { $errs += @(Select-String -Path shader_check.txt -Pattern 'FAILED|error X\d+' | ForEach-Object { $_.Line.Trim() } | Select-Object -First 40) }
+          $text = if ($errs.Count -gt 0) { $errs -join "`n" } else { 'No compiler or shader errors were found in the logs.' }
+          Set-Content -Path diag\ERRORS.txt -Value $text -Encoding utf8
+          $md = "### AETHERFRAME build diagnostics`n`nIf the build is red, copy the block below and send it. The full logs are in the artifact AETHERFRAME-diagnostics.`n`n" + '```' + "`n" + $text + "`n" + '```'
+          Add-Content -Path $env:GITHUB_STEP_SUMMARY -Value $md -Encoding utf8
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: AETHERFRAME-diagnostics
+          path: diag/*
+          if-no-files-found: ignore
+
+      - name: Release notes
+        shell: pwsh
+        run: |
+          $outcome = '${{ steps.selftest.outcome }}'
+          $report = ''
+          if (Test-Path aetherframe_selftest.txt) { $report = ((Get-Content aetherframe_selftest.txt -TotalCount 60) -join "`n") }
+          $status = if ($outcome -eq 'success') { 'PASSED' } else { 'DID NOT PASS (see the Actions log)' }
+          $t = Get-Content installer\release_notes.md -Raw -Encoding utf8
+          $t = $t.Replace('@VERSION@', $env:AE_VERSION).Replace('@SELFTEST_STATUS@', $status).Replace('@SELFTEST_REPORT@', $report)
+          Set-Content -Path release_notes_final.md -Value $t -Encoding utf8
+
+      - name: Create the Release
+        if: github.event_name == 'push' || github.event_name == 'workflow_dispatch'
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "v$env:AE_VERSION" `
+            "dist/AETHERFRAME-Setup-$env:AE_VERSION.exe" `
+            "dist/AETHERFRAME-portable-$env:AE_VERSION.zip" `
+            "dist/SHA256SUMS.txt" `
+            --title "AETHERFRAME $env:AE_VERSION (early build)" `
+            --notes-file release_notes_final.md `
+            --target "${{ github.sha }}" `
+            --latest

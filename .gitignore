@@ -1,0 +1,8 @@
+build/
+build-mingw/
+dist/
+stage/
+__pycache__/
+*.pyc
+aetherframe_selftest.txt
+release_notes_final.md
