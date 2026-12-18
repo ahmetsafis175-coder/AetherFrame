@@ -39,3 +39,5 @@ AR
   لفحص البرنامج بلا لعبة اضغط «اختبر العرض (بلا لعبة)».
   عند أي مشكلة اضغط «افتح مجلد السجل» وأرسل log.txt (ومعه selftest.txt).
   للحذف: احذف المجلد.
+  الترخيص: MIT (مجاني، بلا أي ضمان). النص في LICENSE.txt والمكوّنات الخارجية في NOTICE.txt.
+  Licence: MIT (free, no warranty). See LICENSE.txt; third-party notes and trademarks in NOTICE.txt.

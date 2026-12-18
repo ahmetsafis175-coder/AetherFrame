@@ -28,6 +28,8 @@ PrivilegesRequiredOverridesAllowed=dialog
 SetupIconFile=..\native\win\aetherframe.ico
 UninstallDisplayName=AETHERFRAME
 UninstallDisplayIcon={app}\AETHERFRAME.exe
+; the installer shows the licence (MIT) before installing; path is relative to this script
+LicenseFile=..\LICENSE
 
 [Languages]
 Name: "english"; MessagesFile: "compiler:Default.isl"
@@ -37,6 +39,8 @@ Name: "desktopicon"; Description: "Create a desktop shortcut"; GroupDescription:
 
 [Files]
 Source: "{#SourceExe}"; DestDir: "{app}"; Flags: ignoreversion
+Source: "..\LICENSE"; DestDir: "{app}"; DestName: "LICENSE.txt"; Flags: ignoreversion
+Source: "..\NOTICE.txt"; DestDir: "{app}"; Flags: ignoreversion
 
 [Icons]
 Name: "{autoprograms}\AETHERFRAME"; Filename: "{app}\AETHERFRAME.exe"

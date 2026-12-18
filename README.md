@@ -22,5 +22,6 @@ Early build: the algorithms are verified on CPU against a reference; the Windows
 
 ## Licence / الترخيص
 
-No licence has been chosen yet, so by default all rights are reserved. Add a `LICENSE` file when you decide (MIT, Apache-2.0, GPL-3.0 … or proprietary).
-لم يُختر ترخيص بعد، فالافتراضي أن كل الحقوق محفوظة. أضف ملف `LICENSE` عندما تقرر.
+**EN** — MIT License: you may use, copy, modify, share and sell it; keep the copyright notice; no warranty. Full text: [`LICENSE`](LICENSE). Third-party components and trademarks: [`NOTICE.txt`](NOTICE.txt). This is a plain statement, not legal advice.
+
+**AR** — ترخيص MIT: يحق لك استخدامه ونسخه وتعديله ومشاركته وبيعه بشرط إبقاء إشعار حقوق النشر، ودون أي ضمان. النص الكامل في [`LICENSE`](LICENSE). المكوّنات الخارجية والعلامات التجارية في [`NOTICE.txt`](NOTICE.txt). هذا توضيح بسيط وليس استشارة قانونية.
