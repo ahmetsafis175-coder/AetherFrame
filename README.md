@@ -20,6 +20,12 @@ Early build: the algorithms are verified on CPU against a reference; the Windows
 * Native engine details (Arabic): [`native/README_AR.md`](native/README_AR.md)
 * Phase-1 Python package (Arabic): [`README_PHASE1_AR.md`](README_PHASE1_AR.md)
 
+## Test on your own gameplay clip / اختبر على مقطع لعبتك
+
+**EN** — Record a game at **60 FPS** (10–20 s) and run `python3 -I tools/make_compare.py clip.mp4 --out compare.mp4`. The tool hides every second real frame, generates it, and reports how close the generated frame is to the real one (PSNR) for frame repeat, linear blend and AETHERFRAME, then writes the side-by-side video used on the website. Without a recording you can render the synthetic stand-in with `tools/render_test_clip.py`. Needs `numpy`, `opencv-python` and `ffmpeg`.
+
+**AR** — سجّل لعبة بسرعة **60 إطارًا** (10–20 ثانية) ثم شغّل الأمر أعلاه. الأداة تُخفي كل إطار حقيقي ثانٍ وتولّده، وتقيس قربه من الإطار الحقيقي، وتكتب فيديو المقارنة المستخدم في الموقع.
+
 ## Licence / الترخيص
 
 **EN** — MIT License: you may use, copy, modify, share and sell it; keep the copyright notice; no warranty. Full text: [`LICENSE`](LICENSE). Third-party components and trademarks: [`NOTICE.txt`](NOTICE.txt). This is a plain statement, not legal advice.

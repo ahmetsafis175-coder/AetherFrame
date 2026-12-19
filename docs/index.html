@@ -52,6 +52,10 @@ ol li{margin:0 0 10px}
 kbd{font:600 14px var(--mono);direction:ltr;unicode-bidi:isolate;display:inline-block;background:var(--surface);border:1px solid var(--line);border-bottom-width:2px;border-radius:6px;padding:1px 7px;white-space:nowrap}
 ul.lim{margin:0;padding-inline-start:22px}
 ul.lim li{margin:0 0 8px}
+video{display:block;width:100%;height:auto;border-radius:12px;background:#000}
+.vb{margin:12px 0 0}
+.vb button{font:inherit;font-size:15px;background:var(--surface);color:var(--ink);border:1px solid var(--line);border-radius:999px;padding:6px 16px;cursor:pointer}
+.vb button[aria-pressed=true]{background:var(--real);color:var(--btn-ink);border-color:var(--real)}
 footer{border-top:1px solid var(--line);padding:22px 0 40px;color:var(--muted);font-size:14.5px}
 footer a,.sub a{color:var(--real)}
 footer p{margin:0 0 6px}
@@ -95,6 +99,13 @@ footer p{margin:0 0 6px}
 </section>
 
 <section>
+  <h2><span class="ar">مقارنة بالفيديو</span><span class="en">Video comparison</span></h2>
+  <video id="cmp" controls loop muted playsinline preload="metadata" src="compare.mp4#t=0.1"><span class="ar">متصفحك لا يعرض الفيديو.</span><span class="en">Your browser can't play this video.</span></video>
+  <p class="vb"><button type="button" id="slow" aria-pressed="false"><span class="ar">حركة بطيئة ¼×</span><span class="en">Slow motion ¼×</span></button></p>
+  <p class="note"><span class="ar">فوق: <bdi dir="ltr">30</bdi> إطارًا يظهر كل منها مرتين. تحت: AETHERFRAME يضيف إطارًا مولَّدًا بين كل إطارين فيصير <bdi dir="ltr">60</bdi>. المشهد اصطناعي شبيه بلعبة وليس لعبة حقيقية. دقة الإطار المولَّد على هذا المقطع (<bdi dir="ltr">PSNR</bdi>): تكرار <bdi dir="ltr">17.2</bdi> · دمج <bdi dir="ltr">19.8</bdi> · AETHERFRAME <bdi dir="ltr">25.4</bdi> ديسيبل. لاحظ أن عناصر الواجهة الثابتة (<bdi dir="ltr">HUD</bdi>) ما زالت ترتعش قليلًا في الإطارات المولَّدة.</span><span class="en">Top: 30 frames, each shown twice. Bottom: AETHERFRAME adds a generated frame between every two, making 60. The scene is synthetic and game-like, not a real game. Accuracy of the generated frame on this clip (PSNR): repeat 17.2 · blend 19.8 · AETHERFRAME 25.4 dB. Note that fixed interface elements (HUD) still ghost a little in generated frames.</span></p>
+</section>
+
+<section>
   <h2><span class="ar">طريقة الاستخدام</span><span class="en">How to use it</span></h2>
   <ol>
     <li><span class="ar">نزّل المثبّت من الزر أعلاه وشغّله. إن ظهر «Windows protected your PC» فاضغط <bdi dir="ltr">More info</bdi> ثم <bdi dir="ltr">Run anyway</bdi>.</span><span class="en">Download the installer with the button above and run it. If Windows says "Windows protected your PC", press More info, then Run anyway.</span></li>
@@ -130,6 +141,8 @@ footer p{margin:0 0 6px}
     var l=d.lang==='ar'?'en':'ar';d.lang=l;d.dir=l==='ar'?'rtl':'ltr';
     try{localStorage.setItem('af-lang',l)}catch(e){}
   });
+  var v=document.getElementById('cmp'),sb=document.getElementById('slow');
+  sb.addEventListener('click',function(){var on=sb.getAttribute('aria-pressed')!=='true';sb.setAttribute('aria-pressed',on);v.playbackRate=on?0.25:1;if(v.paused)v.play().catch(function(){})});
   /* only fills in the version text; the button always goes to GitHub */
   try{fetch('https://api.github.com/repos/ahmetsafis175-coder/AetherFrame/releases/latest',{headers:{Accept:'application/vnd.github+json'}})
     .then(function(r){return r.ok?r.json():null}).then(function(j){
