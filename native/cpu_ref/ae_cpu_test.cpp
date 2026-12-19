@@ -1,6 +1,9 @@
 // ae_cpu_test: runs the AETHERFRAME native engine on the CPU (same HLSL kernels, via the shim) for a pair of PPM files.
 //   ae_cpu_test --unit
 //   ae_cpu_test --f0 a.ppm --f1 b.ppm [--t 0.5] [--factor 2] --out mid.ppm [--flows prefix] [--no-cut] [--repeat N]
+//   ae_cpu_test --upscale in.ppm --to WxH [--mode 0..3] [--sharpen 0..100] --out big.ppm
+//       runs the app's real Upscaler on one picture. mode: 0 nearest, 1 bilinear, 2 bicubic (Catmull-Rom), 3 Lanczos.
+//       sharpen uses the same 0..100 scale as the app (Light 15, Medium 30, Strong 50, Very strong 80).
 #include <chrono>
 #include <cstdio>
 #include <cstdlib>
@@ -12,6 +15,7 @@
 #include <iostream>
 #include "../engine/engine.h"
 #include "../engine/selftest.h"
+#include "../engine/upscaler.h"
 #include "cpu_backend.h"
 
 static bool readPPM(const std::string& path, int& w, int& h, std::vector<unsigned char>& rgb) {
@@ -46,7 +50,8 @@ static void dumpFlow(ae::Backend& be, const ae::Img& im, const std::string& path
 }
 
 int main(int argc, char** argv) {
-  std::string f0p, f1p, outp, flows;
+  std::string f0p, f1p, outp, flows, upIn;
+  int toW = 0, toH = 0, upMode = 3, upSharp = 0;
   float t = 0.5f;
   int factor = 2, repeat = 1, size = 360;
   bool unit = false, noCut = false, selftest = false;
@@ -64,6 +69,10 @@ int main(int argc, char** argv) {
     else if (a == "--repeat") repeat = std::atoi(next().c_str());
     else if (a == "--size") size = std::atoi(next().c_str());   // --selftest only: 360, 720 or 1080
     else if (a == "--no-cut") noCut = true;
+    else if (a == "--upscale") upIn = next();
+    else if (a == "--to") { if (std::sscanf(next().c_str(), "%dx%d", &toW, &toH) != 2) throw std::runtime_error("--to needs WxH"); }
+    else if (a == "--mode") upMode = std::atoi(next().c_str());
+    else if (a == "--sharpen") upSharp = std::atoi(next().c_str());
     else { std::fprintf(stderr, "unknown argument %s\n", a.c_str()); return 2; }
   }
   try {
@@ -84,6 +93,27 @@ int main(int argc, char** argv) {
       rc |= ae::runUpscaleTest(be, std::cout);
       if (be.oobAccesses()) { std::printf("OOB accesses %lld\n", be.oobAccesses()); rc |= 3; }
       return rc;
+    }
+    if (!upIn.empty()) {
+      int w = 0, h = 0;
+      std::vector<unsigned char> rgb;
+      if (!readPPM(upIn, w, h, rgb) || toW < 1 || toH < 1 || upMode < 0 || upMode > 3 || upSharp < 0 || upSharp > 100 || outp.empty()) {
+        std::fprintf(stderr, "bad --upscale arguments (need a P6 ppm, --to WxH, --mode 0..3, --sharpen 0..100, --out file)\n");
+        return 2;
+      }
+      ae::CpuBackend be;
+      ae::UpscaleConfig uc;
+      uc.srcW = w; uc.srcH = h; uc.dstW = toW; uc.dstH = toH; uc.mode = (ae::ScaleMode)upMode; uc.sharpen = (float)upSharp / 100.f;
+      ae::Upscaler up(be, uc);
+      ae::Img im; im.w = w; im.h = h; im.id = be.newTex(w, h, ae::Fmt::RGBA8);
+      std::vector<unsigned char> rgba((size_t)w * h * 4, 255);
+      for (size_t i = 0; i < (size_t)w * h; i++) { rgba[i * 4] = rgb[i * 3]; rgba[i * 4 + 1] = rgb[i * 3 + 1]; rgba[i * 4 + 2] = rgb[i * 3 + 2]; }
+      be.upload(im.id, rgba.data(), w * 4);
+      const ae::Img& o = up.run(im, true);
+      std::vector<unsigned char> out((size_t)o.w * o.h * 4);
+      be.download(o.id, out.data(), o.w * 4);
+      writePPM(outp, o.w, o.h, out);
+      return be.oobAccesses() ? 3 : 0;
     }
     int w0, h0, w1, h1;
     std::vector<unsigned char> a, b;

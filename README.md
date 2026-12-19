@@ -24,6 +24,8 @@ Early build: the algorithms are verified on CPU against a reference; the Windows
 
 **EN** — Record a game at **60 FPS** (10–20 s) and run `python3 -I tools/make_compare.py clip.mp4 --out compare.mp4`. The tool hides every second real frame, generates it, and reports how close the generated frame is to the real one (PSNR) for frame repeat, linear blend and AETHERFRAME, then writes the side-by-side video used on the website. Without a recording you can render the synthetic stand-in with `tools/render_test_clip.py`. Needs `numpy`, `opencv-python` and `ffmpeg`.
 
+Image enhancement (upscaler + sharpening) is measured the same way with `tools/make_upscale_compare.py --tool <built ae_cpu_test>`: it shrinks a picture to half size, scales it back with the app's own kernels (`ae_cpu_test --upscale in.ppm --to WxH --mode 0..3 --sharpen 0..100 --out out.ppm`) and reports PSNR, SSIM and clarity against the original.
+
 **AR** — سجّل لعبة بسرعة **60 إطارًا** (10–20 ثانية) ثم شغّل الأمر أعلاه. الأداة تُخفي كل إطار حقيقي ثانٍ وتولّده، وتقيس قربه من الإطار الحقيقي، وتكتب فيديو المقارنة المستخدم في الموقع.
 
 ## Licence / الترخيص
