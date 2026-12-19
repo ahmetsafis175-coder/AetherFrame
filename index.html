@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>AETHERFRAME</title>
 <meta name="description" content="AETHERFRAME: standalone frame generation for games on Windows, built from the final image. Early build, free to download. — برنامج مستقل لتوليد الإطارات للألعاب على ويندوز من الصورة النهائية.">
-<meta name="aetherframe-repo" content="">
+<meta name="aetherframe-repo" content="ahmetsafis175-coder/AetherFrame">
 <meta name="claude:search" content="Bilingual (Arabic/English) landing page for AETHERFRAME, a standalone frame-generation and upscaling program (x2 to x8 multipliers, Flow Scale, Performance mode, Lanczos upscaling with sharpening, game profiles) that turns 30 FPS game footage into 60 FPS from the final image. It has a live canvas comparison of real versus generated frames that works without video files, a draggable before/after slider, an explanation of the engine, feature list with honest status chips, measured benchmark bars with a table view, limits, a six-phase roadmap, FAQ and a zip download with SHA-256. Windows installer download that is looked up from the latest GitHub release, three-step start guide, honest limits. Light technical product page, blue = real frames, orange = generated frames, no external fonts or scripts.">
 <meta name="theme-color" content="#f3f5f7">
 <meta property="og:type" content="website">
@@ -472,11 +472,12 @@ footer .wrap{display:flex;flex-wrap:wrap;justify-content:space-between;gap:12px}
       <div class="name" id="win-name">AETHERFRAME-Setup.exe</div>
       <div class="meta" id="win-meta"><span class="ar">أحدث إصدار</span><span class="en">Latest release</span></div>
       <div class="btnrow">
-        <a class="btn" id="dl-setup" href="#download" aria-disabled="true"><span class="ar">تنزيل المثبّت</span><span class="en">Download installer</span> <small>.exe</small></a>
-        <a class="btn ghost" id="dl-zip" href="#download" aria-disabled="true"><span class="ar">نسخة محمولة</span><span class="en">Portable</span> <small>.zip</small></a>
+        <a class="btn" id="dl-setup" href="https://github.com/ahmetsafis175-coder/AetherFrame/releases" rel="noopener"><span class="ar">تنزيل المثبّت</span><span class="en">Download installer</span> <small>.exe</small></a>
+        <a class="btn ghost" id="dl-zip" href="https://github.com/ahmetsafis175-coder/AetherFrame/releases" rel="noopener"><span class="ar">نسخة محمولة</span><span class="en">Portable</span> <small>.zip</small></a>
       </div>
       <div id="win-status" role="status" aria-live="polite"></div>
-      <div class="alt"><a id="rel-link" href="#download" hidden><span class="ar">كل الإصدارات وملف الفحص <bdi dir="ltr">SHA256SUMS.txt</bdi></span><span class="en">All releases and the SHA256SUMS.txt checksum file</span></a></div>
+      <div class="alt"><a id="rel-link" href="https://github.com/ahmetsafis175-coder/AetherFrame/releases" rel="noopener"><span class="ar">كل الإصدارات وملف الفحص <bdi dir="ltr">SHA256SUMS.txt</bdi> على <bdi dir="ltr">GitHub</bdi></span><span class="en">All releases and the SHA256SUMS.txt checksum file on GitHub</span></a></div>
+      <div class="alt"><a id="repo-link" href="https://github.com/ahmetsafis175-coder/AetherFrame" rel="noopener"><span class="ar">الكود المصدري والمشروع على <bdi dir="ltr">GitHub</bdi></span><span class="en">Source code and project on GitHub</span></a></div>
     </div>
     <div>
       <h3 style="font-size:18px;margin-bottom:8px"><span class="ar">ماذا يحدث عند التشغيل</span><span class="en">What happens when you run it</span></h3>
@@ -644,8 +645,9 @@ python -m aetherframe interp my_clip.mp4 out.mp4 --factor 2 --upscale 1.5 --shar
 
 <footer>
   <div class="wrap">
-    <span class="mono" style="direction:ltr">AETHERFRAME 0.1 · Windows early build · MIT License</span>
+    <span class="mono" style="direction:ltr">AETHERFRAME 0.1 · Windows early build</span>
     <span><span class="ar">أرقام الجودة في هذه الصفحة مقاسة بحزمة بايثون المرجعية، وموجودة في <bdi dir="ltr">out/benchmark.md</bdi> داخلها.</span><span class="en">The quality numbers on this page were measured with the Python reference package; they are in out/benchmark.md inside it.</span></span>
+    <span><a href="https://github.com/ahmetsafis175-coder/AetherFrame" rel="noopener">GitHub</a> · <a href="https://github.com/ahmetsafis175-coder/AetherFrame/blob/main/LICENSE" rel="noopener">MIT License</a></span>
   </div>
 </footer>
 <div id="tip" role="tooltip"></div>

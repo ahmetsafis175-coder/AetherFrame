@@ -5,7 +5,7 @@ name: Build AETHERFRAME for Windows
 on:
   push:
     branches: [main, master]
-    paths-ignore: ['docs/**', '**.md', 'PUBLISH_AR.md']
+    paths-ignore: ['docs/**', 'index.html', '**.md', 'PUBLISH_AR.md']   # website/doc edits do not rebuild or publish a new release
   workflow_dispatch:
 
 permissions:
