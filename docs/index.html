@@ -269,7 +269,7 @@ footer .wrap{display:flex;flex-wrap:wrap;justify-content:space-between;gap:12px}
     <h1><span class="ar">ضاعف إطارات اللعبة من الصورة النهائية</span><span class="en">Double your game's frames, from the final image</span></h1>
     <p class="hero-sub"><span class="ar"><bdi dir="ltr">AETHERFRAME</bdi> برنامج مستقل لويندوز يولّد إطارات إضافية بين إطارات اللعبة، من <bdi dir="ltr">30</bdi> إلى <bdi dir="ltr">60 FPS</bdi> مثلًا، على كرت الشاشة. لا يعدّل ملفات اللعبة ولا يحقن شيئًا فيها، ومحركه من تطويرنا. ثبّته بنقرتين، بلا بايثون ولا أدوات مطورين.</span><span class="en">AETHERFRAME is a standalone Windows program that generates extra frames between a game's own frames, 30 to 60 FPS for example, on your graphics card. It doesn't modify game files or inject anything into the game, and the engine is written in-house. Install it in two clicks, with no Python and no developer tools.</span></p>
     <div class="cta">
-      <a class="btn" id="hero-dl" href="#download"><span class="ar">تنزيل لويندوز</span><span class="en">Download for Windows</span> <small>.exe</small></a>
+      <a class="btn" id="hero-dl" href="https://github.com/ahmetsafis175-coder/AetherFrame/releases/latest"><span class="ar">تنزيل لويندوز</span><span class="en">Download for Windows</span> <small>.exe</small></a>
       <a class="btn ghost" href="#demo"><span class="ar">شاهد المقارنة</span><span class="en">See the comparison</span></a>
     </div>
     <p class="hero-note"><span class="ar">ويندوز <bdi dir="ltr">10</bdi> أو <bdi dir="ltr">11</bdi> بنظام <bdi dir="ltr">64</bdi> بت · كرت شاشة يدعم <bdi dir="ltr">DirectX 11</bdi> · مجاني للتنزيل · ملف غير موقَّع رقميًا بعد، انظر «ابدأ».</span><span class="en">Windows 10 or 11 (64-bit) · a DirectX 11 graphics card · free to download · the file isn't code-signed yet, see "Start".</span></p>
@@ -472,8 +472,8 @@ footer .wrap{display:flex;flex-wrap:wrap;justify-content:space-between;gap:12px}
       <div class="name" id="win-name">AETHERFRAME-Setup.exe</div>
       <div class="meta" id="win-meta"><span class="ar">أحدث إصدار</span><span class="en">Latest release</span></div>
       <div class="btnrow">
-        <a class="btn" id="dl-setup" href="https://github.com/ahmetsafis175-coder/AetherFrame/releases" rel="noopener"><span class="ar">تنزيل المثبّت</span><span class="en">Download installer</span> <small>.exe</small></a>
-        <a class="btn ghost" id="dl-zip" href="https://github.com/ahmetsafis175-coder/AetherFrame/releases" rel="noopener"><span class="ar">نسخة محمولة</span><span class="en">Portable</span> <small>.zip</small></a>
+        <a class="btn" id="dl-setup" href="https://github.com/ahmetsafis175-coder/AetherFrame/releases/latest"><span class="ar">تنزيل المثبّت</span><span class="en">Download installer</span> <small>.exe</small></a>
+        <a class="btn ghost" id="dl-zip" href="https://github.com/ahmetsafis175-coder/AetherFrame/releases/latest"><span class="ar">نسخة محمولة</span><span class="en">Portable</span> <small>.zip</small></a>
       </div>
       <div id="win-status" role="status" aria-live="polite"></div>
       <div class="alt"><a id="rel-link" href="https://github.com/ahmetsafis175-coder/AetherFrame/releases" rel="noopener"><span class="ar">كل الإصدارات وملف الفحص <bdi dir="ltr">SHA256SUMS.txt</bdi> على <bdi dir="ltr">GitHub</bdi></span><span class="en">All releases and the SHA256SUMS.txt checksum file on GitHub</span></a></div>
@@ -837,11 +837,9 @@ python -m aetherframe interp my_clip.mp4 out.mp4 --factor 2 --upscale 1.5 --shar
         var vm = setup && setup.name.match(/(\d+\.\d+\.\d+)/);
         winTag = vm ? 'v' + vm[1] : (rel.tag_name || ''); winPre = !!rel.prerelease; winState = 'ok';
         if (setup) {
-          enable($('dl-setup'), setup.browser_download_url); enable($('hero-dl'), setup.browser_download_url);
           $('win-name').textContent = setup.name;
           $('win-meta').textContent = winTag + ' · ' + (setup.size / 1048576).toFixed(1) + ' MB';
         }
-        if (zip) enable($('dl-zip'), zip.browser_download_url);
         renderWin();
       })
       .catch(function () { winState = 'err'; renderWin(); });
