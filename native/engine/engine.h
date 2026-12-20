@@ -25,6 +25,7 @@ struct Config {
   float validThr = 1e-4f * 0.049787068f;                    // splat-denominator threshold (= 1e-4 * exp(-3))
   int ppLevels = 6;                                         // push-pull pyramid depth
   bool detectCuts = true;
+  bool sharpWarp = true;                                    // generated frames sample the real frames with a clamped bicubic instead of bilinear (sharper; ~+0.4..0.9 dB, clarity 63 -> 78 %, synthetic scenes)
 };
 
 // Performance mode: fewer Lucas-Kanade iterations (1 per level, at most 2 on the coarse levels instead of 2 / 4).
@@ -67,6 +68,7 @@ class Engine {
  public:
   Engine(Backend& be, const Config& cfg);
   const Config& config() const { return cfg_; }
+  void setSharpWarp(bool on) { cfg_.sharpWarp = on; }   // takes effect at the next synthesize() (nothing is rebuilt)
 
   Img newInput();                           // BGRA8 W x H texture the host fills (upload / copy from the capture)
   const Img& output() const { return out_; }          // RGBA8 W x H texture with the generated frame

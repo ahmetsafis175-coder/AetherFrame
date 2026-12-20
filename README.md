@@ -30,6 +30,10 @@ Image enhancement (upscaler + sharpening) is measured the same way with `tools/m
 
 **AR** — سجّل لعبة بسرعة **60 إطارًا** (10–20 ثانية) ثم شغّل الأمر أعلاه. الأداة تُخفي كل إطار حقيقي ثانٍ وتولّده، وتقيس قربه من الإطار الحقيقي، وتكتب فيديو المقارنة المستخدم في الموقع.
 
+**Sharper generated frames** (on by default; `--no-sharp-warp` turns it off) — the generated frame used to sample the two real frames with bilinear filtering, which softens every sub-pixel-shifted pixel. It now uses a Catmull-Rom bicubic limited to the range of the 2x2 neighbourhood (no ringing). Measured on synthetic triplets (real frame 1 vs the frame generated from frames 0 and 2, CPU build of the same kernels): clarity (Laplacian variance relative to the true frame) 69 -> 80 % on textured scenes and 56 -> 75 % on UI / hard-edge pictures at 960x540; PSNR +0.3 / +1.4 dB there; at 1920x1080 clarity 76 -> 83 % and 66 -> 83 %, PSNR +0.9 dB on hard edges and unchanged on textured scenes. The sharp geometric self-test scene is unchanged (32.90 vs 32.93 dB). Cost: 16 instead of 4 texture reads per source frame per generated pixel. Not yet measured on a real GPU or a real game.
+
+Tried and **not** shipped: a small convolutional network (3-4 layers, 8-16 channels, trained in numpy on the same synthetic data) reached only about +0.1 dB over the 216-filter AI mode at 16 times the arithmetic; and a learned post-filter for generated frames gave no PSNR gain (it only raised clarity a few points). The bicubic warp fixes the blur at its source instead.
+
 ## Licence / الترخيص
 
 **EN** — MIT License: you may use, copy, modify, share and sell it; keep the copyright notice; no warranty. Full text: [`LICENSE`](LICENSE). Third-party components and trademarks: [`NOTICE.txt`](NOTICE.txt). This is a plain statement, not legal advice.

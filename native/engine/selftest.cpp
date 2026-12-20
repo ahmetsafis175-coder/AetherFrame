@@ -208,6 +208,18 @@ int runSelfTest(Backend& be, const std::vector<SelfTestCase>& cases, int repeats
     for (size_t i = 0; i < f0.size(); i++) blend[i] = (uint8_t)(((int)f0[i] + (int)f1[i] + 1) / 2);
     const double pOut = psnrBgraVsRgba(gt, out), pRep = psnrBgraVsBgra(gt, f0), pBl = psnrBgraVsBgra(gt, blend);
 
+    // the same generated frame with bilinear sampling (the old behaviour): the bicubic warp must not be worse
+    double pBil = pOut;
+    {
+      eng.setSharpWarp(false);
+      eng.synthesize(i0, i1, 0.5f);
+      std::vector<uint8_t> o2((size_t)c.W * c.H * 4);
+      be.download(eng.output().id, o2.data(), c.W * 4);
+      pBil = psnrBgraVsRgba(gt, o2);
+      eng.setSharpWarp(true);
+      eng.synthesize(i0, i1, 0.5f);
+    }
+
     // flow error on the background: F01 should be -(2*v) / factor everywhere outside the object
     const Img fi = eng.flow01();
     std::vector<float> fl((size_t)fi.w * fi.h * 4);
@@ -237,6 +249,9 @@ int runSelfTest(Backend& be, const std::vector<SelfTestCase>& cases, int repeats
     std::snprintf(line, sizeof line, "  quality   PSNR vs exact middle frame: AETHERFRAME %.2f dB | repeat %.2f dB | 50/50 blend %.2f dB   (background flow error %.3f px at flow resolution)",
                   pOut, pRep, pBl, epe);
     log << line << "\n";
+    std::snprintf(line, sizeof line, "  sharp warp (clamped bicubic) %.2f dB | bilinear warp %.2f dB   [%s]", pOut, pBil, pOut >= pBil - 0.15 ? "RESULT ok" : "RESULT FAIL: the bicubic warp is clearly worse");
+    log << line << "\n";
+    if (pOut < pBil - 0.15) failures++;
     if (haveStages) {
       log << "  last-frame stage times (ms):";
       for (auto& s : stages) { std::snprintf(line, sizeof line, " %s=%.2f", s.first.c_str(), s.second); log << line; }

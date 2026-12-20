@@ -69,6 +69,38 @@ float4 bilc(Texture2D<float4> t, int2 sz, float2 p) {         // bilinear, clamp
   float4 c = ldc(t, sz, x0, y0 + 1), d = ldc(t, sz, x0 + 1, y0 + 1);
   return lerp(lerp(a, b, ax), lerp(c, d, ax), ay);
 }
+float4 vmin4(float4 a, float4 b) { return float4(min(a.x, b.x), min(a.y, b.y), min(a.z, b.z), min(a.w, b.w)); }
+float4 vmax4(float4 a, float4 b) { return float4(max(a.x, b.x), max(a.y, b.y), max(a.z, b.z), max(a.w, b.w)); }
+float4 bicc(Texture2D<float4> t, int2 sz, float2 p) {          // Catmull-Rom bicubic, clamp-to-edge, limited to the range of the 2x2 footprint (no ringing)
+  float px = clamp(p.x, -4.0, (float)sz.x + 4.0);
+  float py = clamp(p.y, -4.0, (float)sz.y + 4.0);
+  float fx = floor(px), fy = floor(py);
+  float ax = px - fx, ay = py - fy;
+  int x0 = (int)fx, y0 = (int)fy;
+  float wx[4], wy[4];
+  wx[0] = ax * (-0.5 + ax * (1.0 - 0.5 * ax));
+  wx[1] = 1.0 + ax * ax * (-2.5 + 1.5 * ax);
+  wx[2] = ax * (0.5 + ax * (2.0 - 1.5 * ax));
+  wx[3] = ax * ax * (-0.5 + 0.5 * ax);
+  wy[0] = ay * (-0.5 + ay * (1.0 - 0.5 * ay));
+  wy[1] = 1.0 + ay * ay * (-2.5 + 1.5 * ay);
+  wy[2] = ay * (0.5 + ay * (2.0 - 1.5 * ay));
+  wy[3] = ay * ay * (-0.5 + 0.5 * ay);
+  float4 acc = float4(0.0, 0.0, 0.0, 0.0);
+  float4 mn = float4(1.0e9, 1.0e9, 1.0e9, 1.0e9), mx = float4(-1.0e9, -1.0e9, -1.0e9, -1.0e9);
+  for (int j = 0; j < 4; j++) {
+    float4 row = float4(0.0, 0.0, 0.0, 0.0);
+    for (int i = 0; i < 4; i++) {
+      float4 c = ldc(t, sz, x0 + i - 1, y0 + j - 1);
+      row = row + c * wx[i];
+      if (i == 1 || i == 2) {
+        if (j == 1 || j == 2) { mn = vmin4(mn, c); mx = vmax4(mx, c); }
+      }
+    }
+    acc = acc + row * wy[j];
+  }
+  return vmin4(vmax4(acc, mn), mx);
+}
 float4 resize_bil(Texture2D<float4> t, int2 srcSz, int2 dstSz, int2 p) {   // cv2.resize(INTER_LINEAR) sample for dst pixel p
   float sx = (float)srcSz.x / (float)dstSz.x, sy = (float)srcSz.y / (float)dstSz.y;
   return bilc(t, srcSz, float2(((float)p.x + 0.5) * sx - 0.5, ((float)p.y + 0.5) * sy - 0.5));
@@ -346,7 +378,7 @@ AE_KERNEL(cut_final)
 
 // ------------------------------------------------------------------------------------------------ 6. synthesis at full resolution
 // synth: T0 = frame A, T1 = frame B (BGRA8), T2 = projected flows (flow-res), T3 = occlusion cues (flow-res), T4 = static mask.
-// U0 = output (RGBA8). gDim = output size, gDim2 = flow-res size, gF = (t, occl_sigma)
+// U0 = output (RGBA8). gDim = output size, gDim2 = flow-res size, gF = (t, occl_sigma), gI.x = 1: sample the two source frames with the clamped bicubic (sharper), 0: bilinear
 void k_synth(int2 p) {
   float4 src = T0.Load(int3(p.x, p.y, 0));
   if (B2[0] != 0) { U0[p] = float4(src.x, src.y, src.z, 1.0); return; }     // scene cut: do not ghost, show the real frame
@@ -354,8 +386,11 @@ void k_synth(int2 p) {
   float4 ft = resize_bil(T2, gDim2, gDim, p);
   float4 cc = resize_bil(T3, gDim2, gDim, p);
   float ux = (float)gDim.x / (float)gDim2.x, uy = (float)gDim.y / (float)gDim2.y;
-  float4 i0 = bilc(T0, gDim, float2((float)p.x + ft.x * ux, (float)p.y + ft.y * uy));
-  float4 i1 = bilc(T1, gDim, float2((float)p.x + ft.z * ux, (float)p.y + ft.w * uy));
+  float2 q0 = float2((float)p.x + ft.x * ux, (float)p.y + ft.y * uy);
+  float2 q1 = float2((float)p.x + ft.z * ux, (float)p.y + ft.w * uy);
+  float4 i0, i1;
+  if (gI.x != 0) { i0 = bicc(T0, gDim, q0); i1 = bicc(T1, gDim, q1); }
+  else { i0 = bilc(T0, gDim, q0); i1 = bilc(T1, gDim, q1); }
   float s2 = gF.y * gF.y;
   float wa = (1.0 - t) * exp(-(cc.x * cc.x) / s2);
   float wb = t * exp(-(cc.y * cc.y) / s2);
@@ -396,8 +431,6 @@ float w_lanczos2(float x) {
   float px = 3.14159265 * a;
   return 2.0 * sin(px) * sin(0.5 * px) / (px * px);
 }
-float4 vmin4(float4 a, float4 b) { return float4(min(a.x, b.x), min(a.y, b.y), min(a.z, b.z), min(a.w, b.w)); }
-float4 vmax4(float4 a, float4 b) { return float4(max(a.x, b.x), max(a.y, b.y), max(a.z, b.z), max(a.w, b.w)); }
 
 // scale: T0 = source (any 8-bit or float format, size gDim2) -> U0 (size gDim, alpha forced to 1).
 // gI.x: 0 nearest | 1 bilinear | 2 bicubic (Catmull-Rom) | 3 Lanczos-2 (4x4 taps, clamped to the range of the 4 nearest

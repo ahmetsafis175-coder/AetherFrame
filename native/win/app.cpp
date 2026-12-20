@@ -454,6 +454,7 @@ int runLiveImpl(const Settings& sIn, const std::atomic<bool>& stop, const Logger
     cfg.W = srcW; cfg.H = srcH;
     cfg.flowFactor = governed ? gov.level().factor : baseFactor;
     cfg.detectCuts = !s.noCut;
+    cfg.sharpWarp = !s.noSharpWarp;
     cfg = withPerformanceMode(cfg, governed ? gov.level().perf : s.perf);
     pl.eng.reset(new Engine(be, cfg));
     pl.slot[0] = pl.eng->newInput();

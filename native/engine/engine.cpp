@@ -312,6 +312,7 @@ void Engine::synthesize(const Img& f0, const Img& f1, float t) {
     Params p = dims(out_);
     p.dim2[0] = fw_; p.dim2[1] = fh_;
     p.f[0] = t; p.f[1] = cfg_.occlSigma;
+    p.i[0] = cfg_.sharpWarp ? 1 : 0;
     b.t[0] = f0.id; b.t[1] = f1.id; b.t[2] = ft_.id; b.t[3] = cues_.id; b.t[4] = staticMask_.id;
     b.b[2] = cutBuf_; b.u[0] = out_.id;
     go(K::synth, b, p);

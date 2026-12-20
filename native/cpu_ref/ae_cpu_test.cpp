@@ -54,7 +54,7 @@ int main(int argc, char** argv) {
   int toW = 0, toH = 0, upMode = 3, upSharp = 0;
   float t = 0.5f;
   int factor = 2, repeat = 1, size = 360;
-  bool unit = false, noCut = false, selftest = false;
+  bool unit = false, noCut = false, selftest = false, noSharp = false;
   for (int i = 1; i < argc; i++) {
     std::string a = argv[i];
     auto next = [&]() -> std::string { if (i + 1 >= argc) throw std::runtime_error("missing value after " + a); return argv[++i]; };
@@ -69,6 +69,7 @@ int main(int argc, char** argv) {
     else if (a == "--repeat") repeat = std::atoi(next().c_str());
     else if (a == "--size") size = std::atoi(next().c_str());   // --selftest only: 360, 720 or 1080
     else if (a == "--no-cut") noCut = true;
+    else if (a == "--no-sharp-warp") noSharp = true;   // bilinear instead of bicubic sampling of the generated frame (for A/B tests)
     else if (a == "--upscale") upIn = next();
     else if (a == "--to") { if (std::sscanf(next().c_str(), "%dx%d", &toW, &toH) != 2) throw std::runtime_error("--to needs WxH"); }
     else if (a == "--mode") upMode = std::atoi(next().c_str());
@@ -121,7 +122,7 @@ int main(int argc, char** argv) {
     if (!readPPM(f0p, w0, h0, a) || !readPPM(f1p, w1, h1, b) || w0 != w1 || h0 != h1) { std::fprintf(stderr, "bad input\n"); return 2; }
     ae::CpuBackend be;
     ae::Config cfg;
-    cfg.W = w0; cfg.H = h0; cfg.flowFactor = factor; cfg.detectCuts = !noCut;
+    cfg.W = w0; cfg.H = h0; cfg.flowFactor = factor; cfg.detectCuts = !noCut; cfg.sharpWarp = !noSharp;
     ae::Engine eng(be, cfg);
     ae::Img i0 = eng.newInput(), i1 = eng.newInput();
     std::vector<unsigned char> bgra((size_t)w0 * h0 * 4);
