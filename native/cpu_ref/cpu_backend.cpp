@@ -21,6 +21,7 @@ float4 gF;
 int4 gI;
 
 #include "../shaders/aether_kernels.hlsl"
+#include "../shaders/aether_ai.hlsl"
 
 namespace ae {
 

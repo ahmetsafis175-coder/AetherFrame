@@ -43,16 +43,29 @@ jobs:
                  Where-Object { $_.FullName -match '\\x64\\' } | Sort-Object FullName -Descending | Select-Object -First 1
           if (-not $fxc) { 'fxc.exe was not found on this runner; skipped' | Tee-Object -FilePath shader_check.txt; exit 0 }
           $src = 'native\shaders\aether_kernels.hlsl'
+          $aiSrc = 'native\shaders\aether_ai.hlsl'
+          # the optional ai_* kernels are compiled as "main source + aether_ai.hlsl" (exactly what the program does); the temp file sits next to the
+          # sources so that #include "aether_tables.hlsli" still resolves
+          $combined = 'native\shaders\_combined_check.hlsl'
+          Set-Content -Path $combined -Value ((Get-Content $src -Raw) + "`n" + (Get-Content $aiSrc -Raw)) -Encoding utf8
           $names = @(Select-String -Path $src -Pattern '^AE_KERNEL\((\w+)\)' | ForEach-Object { $_.Matches[0].Groups[1].Value })
+          $aiNames = @(Select-String -Path $aiSrc -Pattern '^AE_KERNEL\((\w+)\)' | ForEach-Object { $_.Matches[0].Groups[1].Value })
           $lines = @("fxc: $($fxc.FullName)")
           $bad = 0
-          foreach ($n in $names) {
-            $out = & $fxc.FullName /nologo /T cs_5_0 /E "CS_$n" /Fo "$env:TEMP\k.cso" $src 2>&1
-            if ($LASTEXITCODE -ne 0) { $bad++; $lines += "FAILED  CS_$n"; $lines += @($out | ForEach-Object { "$_" }) } else { $lines += "ok      CS_$n" }
+          foreach ($n in ($names + $aiNames)) {
+            $file = if ($aiNames -contains $n) { $combined } else { $src }
+            $out = & $fxc.FullName /nologo /T cs_5_0 /E "CS_$n" /Fo "$env:TEMP\k.cso" $file 2>&1
+            if ($LASTEXITCODE -ne 0) {
+              $bad++; $lines += "FAILED  CS_$n"; $lines += @($out | ForEach-Object { "$_" })
+              $msg = ((@($out | ForEach-Object { "$_" }) | Select-Object -First 12) -join '%0A')
+              Write-Host "::error title=HLSL CS_$n failed::$msg"
+            } else { $lines += "ok      CS_$n" }
           }
-          $lines += "$($names.Count) kernels checked, $bad failed"
+          Remove-Item $combined -ErrorAction SilentlyContinue
+          $lines += "$($names.Count + $aiNames.Count) kernels checked ($($aiNames.Count) optional AI kernels), $bad failed"
           $lines | Set-Content -Path shader_check.txt -Encoding utf8
           $lines | ForEach-Object { Write-Host $_ }
+          Write-Host "::notice title=HLSL check::$($names.Count + $aiNames.Count) kernels checked ($($aiNames.Count) AI kernels), $bad failed"
           if ($bad -gt 0 -or $names.Count -eq 0) { exit 1 }
 
       - name: Build
@@ -78,7 +91,12 @@ jobs:
           $exe = Join-Path $PWD 'build\Release\AETHERFRAME.exe'
           $p = Start-Process -FilePath $exe -ArgumentList '--selftest','--size','360','--warp' -Wait -PassThru -NoNewWindow
           Write-Host "exit code: $($p.ExitCode)"
-          if (Test-Path aetherframe_selftest.txt) { Get-Content aetherframe_selftest.txt } else { Write-Host 'no report file was written' }
+          if (Test-Path aetherframe_selftest.txt) {
+            Get-Content aetherframe_selftest.txt
+            # a short copy of the key lines as a run annotation (readable without opening the logs)
+            $key = @(Select-String -Path aetherframe_selftest.txt -Pattern 'RESULT|FAIL|AI \(learned\)|quality|===' | ForEach-Object { $_.Line.Trim() } | Select-Object -First 40)
+            Write-Host "::notice title=WARP self-test (exit $($p.ExitCode))::$($key -join '%0A')"
+          } else { Write-Host 'no report file was written' }
           exit $p.ExitCode
 
       - name: Package (portable zip)

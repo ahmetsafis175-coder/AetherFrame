@@ -36,8 +36,8 @@ void usage() {
       "  --flow PERCENT                     Flow Scale: motion is estimated at this % of the picture size (100, 50, 33, 25, 20). Default: automatic\n"
       "  --perf                             Performance mode (about 40 % fewer GPU passes, slightly less exact at very fast motion)\n"
       "  --no-auto                          do not let the quality controller change Flow Scale / Performance mode while running\n"
-      "  --upscale off|nearest|bilinear|bicubic|lanczos   scale the captured game window up to the monitor (use with --capture window)\n"
-      "  --sharpen 0..100                   sharpening of the shown picture\n"
+      "  --upscale off|nearest|bilinear|bicubic|lanczos|ai   scale the captured game window up to the monitor (use with --capture window)\n"
+      "  --sharpen 0..100                   sharpening of the shown picture (with --upscale ai: strength of the learned stage)\n"
       "  --capture monitor|window           window: after a countdown the window that has the focus is captured (default monitor)\n"
       "  --countdown SECONDS                time to click on the game before it is picked (default 5, 0 = at once)\n"
       "  --profile                          remember / reuse the settings per game (profiles.ini)\n"
@@ -107,7 +107,8 @@ int WINAPI WinMain(HINSTANCE inst, HINSTANCE, LPSTR, int) {
       else if (v == "bilinear") s.upscale = 2;
       else if (v == "bicubic") s.upscale = 3;
       else if (v == "lanczos") s.upscale = 4;
-      else { std::fprintf(stderr, "--upscale must be off, nearest, bilinear, bicubic or lanczos\n"); return 2; }
+      else if (v == "ai") s.upscale = 5;
+      else { std::fprintf(stderr, "--upscale must be off, nearest, bilinear, bicubic, lanczos or ai\n"); return 2; }
     }
     else if (a == "--capture") {
       const std::string v = val();

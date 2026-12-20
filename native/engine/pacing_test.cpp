@@ -186,7 +186,7 @@ int runLayoutProfileTest(std::ostream& log) {
   if (messy.size() != 1 || !messy.count("foo.exe")) fail("section names are normalised to the lower-case exe name; broken sections ignored");
   else {
     const GameProfile& p = messy["foo.exe"];
-    if (p.mult != 8 || p.flowPercent != 10 || p.upscale != 4 || p.sharpen != 0) fail("profile values are clamped");
+    if (p.mult != 8 || p.flowPercent != 10 || p.upscale != 5 || p.sharpen != 0) fail("profile values are clamped");
   }
   if (normalizeExeName("C:\\Games\\Foo\\Game.EXE") != "game.exe" || normalizeExeName("a/b\\c<d>.exe") != "c_d_.exe" || !normalizeExeName("").empty())
     fail("normalizeExeName");

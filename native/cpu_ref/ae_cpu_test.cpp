@@ -1,8 +1,8 @@
 // ae_cpu_test: runs the AETHERFRAME native engine on the CPU (same HLSL kernels, via the shim) for a pair of PPM files.
 //   ae_cpu_test --unit
 //   ae_cpu_test --f0 a.ppm --f1 b.ppm [--t 0.5] [--factor 2] --out mid.ppm [--flows prefix] [--no-cut] [--repeat N]
-//   ae_cpu_test --upscale in.ppm --to WxH [--mode 0..3] [--sharpen 0..100] --out big.ppm
-//       runs the app's real Upscaler on one picture. mode: 0 nearest, 1 bilinear, 2 bicubic (Catmull-Rom), 3 Lanczos.
+//   ae_cpu_test --upscale in.ppm --to WxH [--mode 0..4] [--sharpen 0..100] --out big.ppm
+//       runs the app's real Upscaler on one picture. mode: 0 nearest, 1 bilinear, 2 bicubic (Catmull-Rom), 3 Lanczos, 4 AI (learned).
 //       sharpen uses the same 0..100 scale as the app (Light 15, Medium 30, Strong 50, Very strong 80).
 #include <chrono>
 #include <cstdio>
@@ -97,14 +97,15 @@ int main(int argc, char** argv) {
     if (!upIn.empty()) {
       int w = 0, h = 0;
       std::vector<unsigned char> rgb;
-      if (!readPPM(upIn, w, h, rgb) || toW < 1 || toH < 1 || upMode < 0 || upMode > 3 || upSharp < 0 || upSharp > 100 || outp.empty()) {
-        std::fprintf(stderr, "bad --upscale arguments (need a P6 ppm, --to WxH, --mode 0..3, --sharpen 0..100, --out file)\n");
+      if (!readPPM(upIn, w, h, rgb) || toW < 1 || toH < 1 || upMode < 0 || upMode > 4 || upSharp < 0 || upSharp > 100 || outp.empty()) {
+        std::fprintf(stderr, "bad --upscale arguments (need a P6 ppm, --to WxH, --mode 0..4, --sharpen 0..100, --out file)\n");
         return 2;
       }
       ae::CpuBackend be;
       ae::UpscaleConfig uc;
       uc.srcW = w; uc.srcH = h; uc.dstW = toW; uc.dstH = toH; uc.mode = (ae::ScaleMode)upMode; uc.sharpen = (float)upSharp / 100.f;
       ae::Upscaler up(be, uc);
+      if (uc.mode == ae::ScaleMode::AI) std::fprintf(stderr, "%s\n", up.aiNote().c_str());
       ae::Img im; im.w = w; im.h = h; im.id = be.newTex(w, h, ae::Fmt::RGBA8);
       std::vector<unsigned char> rgba((size_t)w * h * 4, 255);
       for (size_t i = 0; i < (size_t)w * h; i++) { rgba[i * 4] = rgb[i * 3]; rgba[i * 4 + 1] = rgb[i * 3 + 1]; rgba[i * 4 + 2] = rgb[i * 3 + 2]; }

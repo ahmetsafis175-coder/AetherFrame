@@ -309,8 +309,8 @@ void applyProfile(Settings& s, const GameProfile& p) {
 }
 
 const char* scaleName(int upscale) {
-  static const char* n[] = {"off", "nearest", "bilinear", "bicubic", "Lanczos"};
-  return n[upscale < 0 || upscale > 4 ? 0 : upscale];
+  static const char* n[] = {"off", "nearest", "bilinear", "bicubic", "Lanczos", "AI (learned)"};
+  return n[upscale < 0 || upscale > 5 ? 0 : upscale];
 }
 
 // sleeps for up to `seconds`, returns false when stop was requested
@@ -463,6 +463,7 @@ int runLiveImpl(const Settings& sIn, const std::atomic<bool>& stop, const Logger
     uc.mode = (ScaleMode)(s.upscale > 0 ? s.upscale - 1 : (int)ScaleMode::Lanczos);
     uc.sharpen = (float)s.sharpen / 100.f;
     pl.up.reset(new Upscaler(be, uc));
+    if (uc.mode == ScaleMode::AI) logf("%s", pl.up->aiNote().c_str());
   };
   build();
   const unsigned long long usedMB = be.allocatedBytes() >> 20;

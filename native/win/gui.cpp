@@ -30,7 +30,7 @@ const int kSharps[5] = {0, 15, 30, 50, 80};
 const int kHotkeyScale = 1;                                   // Ctrl+Alt+F7: start / stop scaling the game that is in front, with no countdown
 
 struct Text {
-  const wchar_t *sub, *mode, *modes[3], *gen, *gens[13], *flow, *flows[6], *ups, *upss[5], *sharp, *sharps[5], *gpu, *mon, *perf, *capwin, *profile, *osd, *vsync, *start,
+  const wchar_t *sub, *mode, *modes[3], *gen, *gens[13], *flow, *flows[6], *ups, *upss[6], *sharp, *sharps[5], *gpu, *mon, *perf, *capwin, *profile, *osd, *vsync, *start,
       *stop, *testGpu, *testDisp, *openLog, *lang, *hint, *started, *testing, *testingDisp, *idle, *delayFixed, *delayTarget, *needWindow, *gpuAuto;
 };
 const Text kAr = {
@@ -38,7 +38,7 @@ const Text kAr = {
     L"طريقة العرض", {L"نافذة", L"ملء الشاشة (بلا حواف)", L"طبقة فوق اللعبة"},
     L"توليد الإطارات", {L"×2", L"×3", L"×4", L"×5", L"×6", L"×8", L"هدف 60 إطار/ث", L"هدف 72", L"هدف 90", L"هدف 120", L"هدف 144", L"هدف 165", L"هدف 240"},
     L"Flow Scale (دقة الحركة)", {L"تلقائي (موصى به)", L"100%", L"50%", L"33%", L"25%", L"20%"},
-    L"رفع الدقة", {L"بدون", L"أقرب نقطة (Nearest)", L"ثنائي الخطية", L"ثلاثي (Bicubic)", L"Lanczos (الأفضل)"},
+    L"رفع الدقة", {L"بدون", L"أقرب نقطة (Nearest)", L"ثنائي الخطية", L"ثلاثي (Bicubic)", L"Lanczos (الأفضل)", L"AI متعلَّم (أوضح)"},
     L"الحدّة", {L"بدون", L"خفيفة", L"متوسطة", L"قوية", L"قوية جداً"},
     L"كرت الشاشة", L"الشاشة", L"وضع الأداء (أسرع، أقل دقة قليلاً)", L"التقاط نافذة اللعبة فقط (اضغط على اللعبة بعد العدّ التنازلي)", L"تذكّر إعدادات كل لعبة",
     L"عرض المعلومات على الشاشة (FPS والتأخير)", L"مزامنة عمودية (VSync)", L"ابدأ", L"إيقاف", L"اختبر كرت الشاشة", L"اختبر العرض (بلا لعبة)", L"افتح مجلد السجل", L"English",
@@ -55,7 +55,7 @@ const Text kEn = {
     L"Display mode", {L"Window", L"Borderless full screen", L"Overlay on top of the game"},
     L"Frame generation", {L"x2", L"x3", L"x4", L"x5", L"x6", L"x8", L"Target 60 fps", L"Target 72", L"Target 90", L"Target 120", L"Target 144", L"Target 165", L"Target 240"},
     L"Flow Scale (motion detail)", {L"Auto (recommended)", L"100%", L"50%", L"33%", L"25%", L"20%"},
-    L"Upscaling", {L"Off", L"Nearest", L"Bilinear", L"Bicubic", L"Lanczos (best)"},
+    L"Upscaling", {L"Off", L"Nearest", L"Bilinear", L"Bicubic", L"Lanczos (best)", L"AI learned (sharpest)"},
     L"Sharpening", {L"Off", L"Light", L"Medium", L"Strong", L"Very strong"},
     L"Graphics card", L"Monitor", L"Performance mode (faster, slightly less exact)", L"Capture only the game window (click on the game after the countdown)",
     L"Remember settings per game", L"On-screen display (FPS and delay)", L"VSync", L"Start", L"Stop", L"Test my graphics card", L"Test the display (no game)",
@@ -176,7 +176,7 @@ void applyLanguage() {
   fillCombo(ID_MODE, t.modes, 3, m);
   fillCombo(ID_GEN, t.gens, 13, x);
   fillCombo(ID_FLOW, t.flows, 6, f);
-  fillCombo(ID_UPS, t.upss, 5, u);
+  fillCombo(ID_UPS, t.upss, 6, u);
   fillCombo(ID_SHARP, t.sharps, 5, sh);
   {
     HWND gc = C(ID_GPU);

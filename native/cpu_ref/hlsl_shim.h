@@ -15,7 +15,7 @@ inline float lerp(float a, float b, float t) { return a + (b - a) * t; }
 inline int clamp(int x, int lo, int hi) { return x < lo ? lo : (x > hi ? hi : x); }
 inline float clamp(float x, float lo, float hi) { return x < lo ? lo : (x > hi ? hi : x); }
 inline float rsqrt(float x) { return 1.0f / std::sqrt(x); }
-using std::abs; using std::sqrt; using std::exp; using std::floor; using std::min; using std::max;
+using std::abs; using std::sqrt; using std::exp; using std::floor; using std::min; using std::max; using std::atan2;
 inline float min(float a, int b) { return a < (float)b ? a : (float)b; }
 inline float max(float a, int b) { return a > (float)b ? a : (float)b; }
 inline float min(int a, float b) { return (float)a < b ? (float)a : b; }

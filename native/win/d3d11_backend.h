@@ -39,6 +39,7 @@ class D3D11Backend : public Backend {
   Tex newTex(int w, int h, Fmt fmt) override;
   Buf newBuf(int nInts) override;
   void dispatch(K k, const Bind& b, const Params& p) override;
+  bool hasKernel(K k) const override { return cs_[(int)k].get() != nullptr; }
   void upload(Tex t, const void* src, int rowBytes) override;
   void download(Tex t, void* dst, int rowBytes) override;
   void finish() override;

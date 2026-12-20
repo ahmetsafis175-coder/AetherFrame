@@ -6,7 +6,8 @@ Method (a real test with an answer key):
   1. render a game-like test picture at 960x540 (aetherframe/synth.py; synthetic, NOT a real game) = the "original";
   2. shrink it to 480x270 with an area filter (as if the game rendered at half resolution);
   3. scale it back to 960x540 with the Windows app's own upscaler kernels (run on the CPU through `ae_cpu_test --upscale`)
-     in every mode: nearest / bilinear / bicubic (Catmull-Rom) / Lanczos, and Lanczos + sharpening 15 / 30 / 50 / 80 (the app's Light / Medium / Strong / Very strong);
+     in every mode: nearest / bilinear / bicubic (Catmull-Rom) / Lanczos, Lanczos + sharpening 15 / 30 / 50 / 80 (the app's Light / Medium / Strong / Very strong),
+     and the learned "AI" mode at strength Off / Light / Medium;
   4. compare each result with the original: PSNR and SSIM (higher = closer) and "sharpness" = how much fine contrast
      the picture has compared with the original (100 % = the same, above 100 % = over-sharpened).
 Needs numpy, opencv-python and a built ae_cpu_test (cmake -S native -B build && cmake --build build --target ae_cpu_test).
@@ -26,6 +27,7 @@ W, H = 960, 540
 CONFIGS = [  # key, (mode, sharpen 0..100): the sharpen values are the app's Light / Medium / Strong
     ("nearest", (0, 0)), ("bilinear", (1, 0)), ("bicubic", (2, 0)), ("lanczos", (3, 0)),
     ("lanczos_light", (3, 15)), ("lanczos_medium", (3, 30)), ("lanczos_strong", (3, 50)), ("lanczos_vstrong", (3, 80)),
+    ("ai", (4, 0)), ("ai_light", (4, 15)), ("ai_medium", (4, 30)),     # "AI (learned)" at the app's Off / Light / Medium strength
 ]
 SLIDER = (300, 170, 350, 196)      # x, y, w, h of the before/after crop (centre: sprite, crosshair, gravel)
 TILE = (14, 498, 56, 32)           # x, y, w, h of the small zoom tile (HUD text "HP 87"); shown x3
@@ -85,7 +87,7 @@ def main():
     json.dump(stats, open(a.out + "/stats.json", "w"), indent=1)
     gt, outs = first
     cv2.imwrite(a.out + "/slider_before.png", crop(outs["bilinear"], SLIDER))
-    cv2.imwrite(a.out + "/slider_after.png", crop(outs["lanczos_medium"], SLIDER))
+    cv2.imwrite(a.out + "/slider_after.png", crop(outs["ai_light"], SLIDER))
     cv2.imwrite(a.out + "/slider_original.png", crop(gt, SLIDER))
     tiles = dict(outs, original=gt)
     for k, img in tiles.items():

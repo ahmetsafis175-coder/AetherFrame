@@ -11,6 +11,7 @@ if(WIN32)
   # the HLSL kernels are compiled into the exe as text and compiled by the GPU driver stack at start-up: one self-contained file
   embed_shaders(${CMAKE_BINARY_DIR}/embedded_shaders.cpp
     ${CMAKE_SOURCE_DIR}/shaders/aether_kernels.hlsl
+    ${CMAKE_SOURCE_DIR}/shaders/aether_ai.hlsl
     ${CMAKE_SOURCE_DIR}/shaders/aether_tables.hlsli)
   add_executable(aetherframe WIN32
     win/main.cpp win/gui.cpp win/app.cpp win/d3d11_backend.cpp win/capture_dxgi.cpp win/presenter.cpp win/osd.cpp win/log.cpp

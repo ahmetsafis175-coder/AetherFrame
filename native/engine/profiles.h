@@ -6,7 +6,7 @@
 //   target=0        target FPS (0 = use the multiplier)
 //   flow=25         Flow Scale in percent (0 = automatic)
 //   perf=1          Performance mode
-//   upscale=4       0 off, 1 nearest, 2 bilinear, 3 bicubic, 4 Lanczos
+//   upscale=5       0 off, 1 nearest, 2 bilinear, 3 bicubic, 4 Lanczos, 5 AI (learned)
 //   sharpen=30      0..100
 #pragma once
 #include <algorithm>
@@ -31,7 +31,7 @@ inline GameProfile sanitizeProfile(GameProfile p) {
   p.mult = std::min(8, std::max(2, p.mult));
   p.targetFps = p.targetFps <= 0 ? 0 : std::min(1000, std::max(20, p.targetFps));
   p.flowPercent = p.flowPercent <= 0 ? 0 : std::min(100, std::max(10, p.flowPercent));
-  p.upscale = std::min(4, std::max(0, p.upscale));
+  p.upscale = std::min(5, std::max(0, p.upscale));
   p.sharpen = std::min(100, std::max(0, p.sharpen));
   return p;
 }

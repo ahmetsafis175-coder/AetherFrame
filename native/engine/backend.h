@@ -50,6 +50,8 @@ class Backend {
   virtual Tex newTex(int w, int h, Fmt fmt) = 0;
   virtual Buf newBuf(int nInts) = 0;
   virtual void dispatch(K k, const Bind& b, const Params& p) = 0;   // runs ceil(dim/8) groups of 8x8 threads
+  // false when a kernel could not be compiled on this machine (only the optional ai_* kernels may be missing); never dispatch such a kernel
+  virtual bool hasKernel(K k) const { (void)k; return true; }
   virtual void upload(Tex t, const void* src, int rowBytes) = 0;
   virtual void download(Tex t, void* dst, int rowBytes) = 0;       // blocks until the GPU is done
   virtual void beginStage(const char*) {}

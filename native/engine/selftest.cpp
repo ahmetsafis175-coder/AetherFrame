@@ -112,6 +112,35 @@ void edgesScene(int W, int H, std::vector<uint8_t>& bgra) {
       p[0] = q; p[1] = (uint8_t)(255 - q / 2); p[2] = (uint8_t)(q / 2 + 40);
     }
 }
+// rock / grass like texture: six octaves of smooth value noise (cells of 64 .. 2 pixels at 480 wide), deterministic
+float hash2(int x, int y, int s) {
+  unsigned h = (unsigned)x * 374761393u + (unsigned)y * 668265263u + (unsigned)s * 2246822519u;
+  h = (h ^ (h >> 13)) * 1274126177u;
+  h ^= h >> 16;
+  return (float)(h & 0xFFFFFFu) / 16777215.f;
+}
+float vnoise(float x, float y, int s) {
+  const int xi = (int)std::floor(x), yi = (int)std::floor(y);
+  float fx = x - xi, fy = y - yi;
+  fx = fx * fx * (3.f - 2.f * fx); fy = fy * fy * (3.f - 2.f * fy);
+  const float a = hash2(xi, yi, s), b = hash2(xi + 1, yi, s), c = hash2(xi, yi + 1, s), d = hash2(xi + 1, yi + 1, s);
+  return (a + (b - a) * fx) + ((c + (d - c) * fx) - (a + (b - a) * fx)) * fy;
+}
+void textureScene(int W, int H, std::vector<uint8_t>& bgra) {
+  bgra.assign((size_t)W * H * 4, 255);
+  const float k = W / 480.f;
+  for (int y = 0; y < H; y++)
+    for (int x = 0; x < W; x++) {
+      float v = 0.f, amp = 0.5f, cell = 64.f * k, norm = 0.f;
+      for (int o = 0; o < 6; o++, amp *= 0.62f, cell *= 0.5f) { v += amp * vnoise((x + .5f) / cell, (y + .5f) / cell, o); norm += amp; }
+      v /= norm;
+      v = std::min(1.f, std::max(0.f, (v - 0.5f) * 2.4f + 0.5f));
+      uint8_t* p = &bgra[((size_t)y * W + x) * 4];
+      p[0] = (uint8_t)(255.f * (0.20f + 0.55f * v) + .5f);      // B
+      p[1] = (uint8_t)(255.f * (0.28f + 0.60f * v) + .5f);      // G
+      p[2] = (uint8_t)(255.f * (0.34f + 0.62f * v) + .5f);      // R
+    }
+}
 // area (box) downscale by 8x8 supersampling -- what a game renderer's lower resolution looks like
 void areaDown(const std::vector<uint8_t>& s, int W, int H, int w, int h, std::vector<uint8_t>& o) {
   o.assign((size_t)w * h * 4, 255);
@@ -323,6 +352,55 @@ int runUpscaleTest(Backend& be, std::ostream& log) {
       if (r.w != 641 || r.h != 361) fail("wrong output size for an odd-size upscale");
       fetch(r);
     }
+  }
+  // 6) "AI (learned)" mode: uses the optional ai_* kernels. Where they do not exist the program uses Lanczos, which is checked too.
+  if (!Upscaler::aiAvailable(be)) {
+    log << "  AI (learned) mode: its kernels are not available on this GPU/driver, so the program uses Lanczos instead (not tested)\n";
+  } else {
+    // 6a) it really switches on for x2 / x1.5 and really falls back outside the trained range
+    {
+      struct Case { int sw, sh, dw, dh; bool ai; } cases[] = {{240, 135, 480, 270, true}, {320, 180, 480, 270, true}, {384, 216, 480, 270, true},
+                                                             {480, 270, 480, 270, false}, {480, 270, 500, 280, false}, {64, 36, 480, 270, false}, {480, 270, 320, 180, false}};
+      for (const Case& c : cases) {
+        UpscaleConfig uc; uc.srcW = c.sw; uc.srcH = c.sh; uc.dstW = c.dw; uc.dstH = c.dh; uc.mode = ScaleMode::AI;
+        Upscaler up(be, uc);
+        if (up.aiActive() != c.ai) { std::snprintf(line, sizeof line, "AI mode %dx%d -> %dx%d: expected %s but got '%s'", c.sw, c.sh, c.dw, c.dh, c.ai ? "AI" : "fallback", up.aiNote().c_str()); fail(line); }
+      }
+    }
+    // 6b) flat colour stays flat, at every strength
+    {
+      std::vector<uint8_t> px((size_t)60 * 40 * 4);
+      for (size_t i = 0; i < 60 * 40; i++) { px[i * 4] = 30; px[i * 4 + 1] = 160; px[i * 4 + 2] = 220; px[i * 4 + 3] = 255; }
+      int bad = 0;
+      for (float st : {0.f, 0.3f, 1.2f}) {
+        UpscaleConfig uc; uc.srcW = 60; uc.srcH = 40; uc.dstW = 120; uc.dstH = 80; uc.mode = ScaleMode::AI; uc.sharpen = st;
+        Upscaler up(be, uc);
+        std::vector<uint8_t> o = fetch(up.run(upload(px, 60, 40, Fmt::RGBA8), true));
+        for (size_t i = 0; i < 120 * 80; i++) bad += std::abs((int)o[i * 4] - 30) > 1 || std::abs((int)o[i * 4 + 1] - 160) > 1 || std::abs((int)o[i * 4 + 2] - 220) > 1;
+      }
+      if (bad) fail("AI mode changed a flat colour");
+    }
+    // 6c) picture quality against the plain Lanczos result, x2 and x1.5 (the model is trained on natural-looking synthetic scenes)
+    double gain[3][2] = {};
+    for (int pass = 0; pass < 3; pass++)
+      for (int r = 0; r < 2; r++) {
+        const int W = 480, H = 270, sw = r == 0 ? W / 2 : W * 2 / 3, sh = r == 0 ? H / 2 : H * 2 / 3;
+        std::vector<uint8_t> gt, src;
+        if (pass == 0) edgesScene(W, H, gt); else if (pass == 1) { SceneGeom g(W, H); renderFrame(g, 0.f, gt); } else textureScene(W, H, gt);
+        areaDown(gt, W, H, sw, sh, src);
+        auto eval = [&](ScaleMode m) {
+          UpscaleConfig uc; uc.srcW = sw; uc.srcH = sh; uc.dstW = W; uc.dstH = H; uc.mode = m; uc.sharpen = 0.f;
+          Upscaler up(be, uc);
+          return psnrBgraVsRgba(gt, fetch(up.run(upload(src, sw, sh, Fmt::BGRA8), false)));
+        };
+        gain[pass][r] = eval(ScaleMode::AI) - eval(ScaleMode::Lanczos);
+      }
+    std::snprintf(line, sizeof line, "  AI (learned) vs plain Lanczos (PSNR gain, x2 / x1.5): textured picture %+.2f / %+.2f dB;  game-like picture %+.2f / %+.2f dB;  hard-edge picture %+.2f / %+.2f dB",
+                  gain[2][0], gain[2][1], gain[1][0], gain[1][1], gain[0][0], gain[0][1]);
+    log << line << "\n";
+    if (!(gain[2][0] > 0.3 && gain[2][1] > 0.3)) fail("AI mode should clearly beat plain Lanczos on the textured picture");
+    if (!(gain[1][0] > 0.05 && gain[1][1] > 0.05)) fail("AI mode should not be worse than plain Lanczos on the game-like picture");
+    if (!(gain[0][0] > -0.3 && gain[0][1] > -0.3)) fail("AI mode made the sharp-edge picture clearly worse than plain Lanczos");
   }
   log << (failures ? "  RESULT: FAIL\n" : "  RESULT: ok\n");
   return failures ? 1 : 0;

@@ -159,6 +159,10 @@ bool D3D11Backend::compileAll(const std::string& dir, std::string& err) {
   };
   std::string src;
   if (!expandIncludes(load, "aether_kernels.hlsl", 0, src, err)) return false;
+  // the optional ai_* kernels (aether_ai.hlsl) are compiled as "main source + AI source": a problem in that file can only cost those four kernels
+  std::string srcAi, aiErr;
+  if (expandIncludes(load, "aether_ai.hlsl", 0, srcAi, aiErr)) srcAi = src + "\n" + srcAi;
+  else { srcAi.clear(); logf("AI upscaler source not found (%s); the AI mode will fall back to Lanczos", aiErr.c_str()); }
   const char* names[] = {
 #define X(n) #n,
       AE_KERNEL_LIST(X)
@@ -168,13 +172,18 @@ bool D3D11Backend::compileAll(const std::string& dir, std::string& err) {
   const std::wstring cacheDir = dataDirW() + L"\\shadercache";
   CreateDirectoryW(cacheDir.c_str(), nullptr);
   const unsigned long long srcHash = fnv1a(src.data(), src.size(), fnv1a("cs_5_0 O3 strict", 16));
-  char hx[24];
+  const unsigned long long aiHash = fnv1a(srcAi.data(), srcAi.size(), fnv1a("cs_5_0 O3 strict", 16));
+  char hx[24], hxAi[24];
   std::snprintf(hx, sizeof hx, "%016llx", srcHash);
-  int fromCache = 0, compiled = 0;
+  std::snprintf(hxAi, sizeof hxAi, "%016llx", aiHash);
+  int fromCache = 0, compiled = 0, optionalMissing = 0;
   const ULONGLONG tStart = GetTickCount64();
   for (int k = 0; k < (int)K::COUNT; k++) {
     std::string entry = std::string("CS_") + names[k];
-    const std::wstring cacheFile = cacheDir + L"\\" + widenAscii(hx) + L"_" + widenAscii(entry) + L".dxbc";
+    const bool optional = std::strncmp(names[k], "ai_", 3) == 0;      // optional kernel: failing to build it must never stop the program
+    if (optional && srcAi.empty()) { optionalMissing++; continue; }
+    const std::string& kSrc = optional ? srcAi : src;
+    const std::wstring cacheFile = cacheDir + L"\\" + widenAscii(optional ? hxAi : hx) + L"_" + widenAscii(entry) + L".dxbc";
     std::vector<char> blob;
     if (readBin(cacheFile, blob) && blob.size() >= 32 && std::memcmp(blob.data(), "DXBC", 4) == 0 &&
         SUCCEEDED(dev_->CreateComputeShader(blob.data(), blob.size(), nullptr, cs_[k].put()))) {
@@ -182,21 +191,32 @@ bool D3D11Backend::compileAll(const std::string& dir, std::string& err) {
       continue;
     }
     ID3DBlob *code = nullptr, *msg = nullptr;
-    HRESULT hr = compile(src.data(), src.size(), "aether_kernels.hlsl", nullptr, nullptr, entry.c_str(), "cs_5_0", kOptLevel3 | kStrict, 0, &code, &msg);
+    HRESULT hr = compile(kSrc.data(), kSrc.size(), optional ? "aether_ai.hlsl" : "aether_kernels.hlsl", nullptr, nullptr, entry.c_str(), "cs_5_0", kOptLevel3 | kStrict, 0, &code, &msg);
     if (FAILED(hr) || !code) {
-      err = "HLSL compile error in " + entry + ":\n";
-      if (msg) err.append((const char*)msg->GetBufferPointer(), msg->GetBufferSize());
+      std::string why;
+      if (msg) why.assign((const char*)msg->GetBufferPointer(), msg->GetBufferSize());
       if (msg) msg->Release();
+      if (optional) {
+        optionalMissing++;
+        if (why.size() > 600) why.resize(600);
+        logf("optional kernel %s could not be compiled (the AI upscale mode will fall back to Lanczos): %s", entry.c_str(), why.c_str());
+        continue;
+      }
+      err = "HLSL compile error in " + entry + ":\n" + why;
       return false;
     }
     if (msg) msg->Release();
     hr = dev_->CreateComputeShader(code->GetBufferPointer(), code->GetBufferSize(), nullptr, cs_[k].put());
     if (SUCCEEDED(hr)) writeBin(cacheFile, code->GetBufferPointer(), code->GetBufferSize());
     code->Release();
-    if (FAILED(hr)) { err = "CreateComputeShader failed for " + entry + " (" + hex(hr) + ")"; return false; }
+    if (FAILED(hr)) {
+      if (optional) { optionalMissing++; logf("optional kernel %s: CreateComputeShader failed (%s); the AI upscale mode will fall back to Lanczos", entry.c_str(), hex(hr).c_str()); continue; }
+      err = "CreateComputeShader failed for " + entry + " (" + hex(hr) + ")";
+      return false;
+    }
     compiled++;
   }
-  logf("shaders ready: %d compiled, %d loaded from the cache, %llu ms", compiled, fromCache, (unsigned long long)(GetTickCount64() - tStart));
+  logf("shaders ready: %d compiled, %d loaded from the cache, %d optional unavailable, %llu ms", compiled, fromCache, optionalMissing, (unsigned long long)(GetTickCount64() - tStart));
   return true;
 }
 
@@ -254,6 +274,7 @@ Buf D3D11Backend::newBuf(int nInts) {
 }
 
 void D3D11Backend::dispatch(K k, const Bind& b, const Params& p) {
+  if (!cs_[(int)k].get()) throw std::runtime_error(std::string("kernel not available on this machine: ") + kernelName(k));
   ID3D11UnorderedAccessView* none[5] = {};
   ctx_->CSSetUnorderedAccessViews(0, 5, none, nullptr);          // a texture may not be bound for reading and writing at once
 
