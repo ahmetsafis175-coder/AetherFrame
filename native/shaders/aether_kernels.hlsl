@@ -106,6 +106,13 @@ float4 resize_bil(Texture2D<float4> t, int2 srcSz, int2 dstSz, int2 p) {   // cv
   return bilc(t, srcSz, float2(((float)p.x + 0.5) * sx - 0.5, ((float)p.y + 0.5) * sy - 0.5));
 }
 float luma(float4 c) { return 0.299 * c.x + 0.587 * c.y + 0.114 * c.z; }
+// inb: 1 when the point (pixel-centre coordinates) is at least m pixels inside an image of size sz, falling linearly to 0 at the image edge
+// (and 0 outside). A sample that falls outside the picture only repeats the border pixel, so it must not count as a match.
+float inb(float2 q, int2 sz, float m) {
+  if (m <= 0.0) return 1.0;
+  float dx = min(q.x + 0.5, (float)sz.x - 0.5 - q.x), dy = min(q.y + 0.5, (float)sz.y - 0.5 - q.y);
+  return clamp(min(dx, dy) / m, 0.0, 1.0);
+}
 
 // ------------------------------------------------------------------------------------------------ 1. luminance + pyramid
 // luma_down: T0 = BGRA8 frame -> U0.x = luminance box-averaged by gI.x (factor s), size gDim = (W/s, H/s)
@@ -151,12 +158,15 @@ void k_fill(int2 p) { U0[p] = gF; }
 AE_KERNEL(fill)
 
 // ------------------------------------------------------------------------------------------------ 2. separable Gaussian
-// blur_h / blur_v: T0 -> U0 (same size). gI.x = 0: sigma 2 (17 taps), 1: sigma 0.7 (7 taps). BORDER_REFLECT_101.
+// blur_h / blur_v: T0 -> U0 (same size). gI.x = 0: sigma 2 (17 taps), 1: sigma 0.7 (7 taps), 2: sigma 1.5 (11 taps). BORDER_REFLECT_101.
 float4 blur_dir(int2 p, int dx, int dy) {
   float4 acc = float4(0.0, 0.0, 0.0, 0.0);
   if (gI.x == 0) {
     for (int k = -G_SIGMA2_R; k <= G_SIGMA2_R; k++)
       acc = acc + T0.Load(int3(r101(p.x + k * dx, gDim.x), r101(p.y + k * dy, gDim.y), 0)) * G_SIGMA2[k + G_SIGMA2_R];
+  } else if (gI.x == 2) {
+    for (int k = -G_SIGMA15_R; k <= G_SIGMA15_R; k++)
+      acc = acc + T0.Load(int3(r101(p.x + k * dx, gDim.x), r101(p.y + k * dy, gDim.y), 0)) * G_SIGMA15[k + G_SIGMA15_R];
   } else {
     for (int k = -G_SIGMA07_R; k <= G_SIGMA07_R; k++)
       acc = acc + T0.Load(int3(r101(p.x + k * dx, gDim.x), r101(p.y + k * dy, gDim.y), 0)) * G_SIGMA07[k + G_SIGMA07_R];
@@ -254,6 +264,44 @@ void k_median3(int2 p) {
 }
 AE_KERNEL(median3)
 
+// flow_cand: multi-hypothesis flow selection (fixes the motion-boundary contamination of the coarse-to-fine solver).
+// T0 = A gray, T1 = B gray, T2 = current flow -> U0 = (best flow, 0, 0). Candidates: the pixel's own flow and the flows of the 8 neighbours
+// at distance gI.x px (and 8 more at gI.y px when gI.y > 0); cost = 3x3 sum of |A - B(x + candidate)| + gF.x * |candidate - own flow|.
+// A pixel next to a moving object so adopts the background flow of a neighbour on the far side instead of the blend the solver gave it.
+void k_flow_cand(int2 p) {
+  float4 own = T2.Load(int3(p.x, p.y, 0));
+  float a[9] = { 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0 };
+  float bestC = -1.0;      // cost of the own flow, computed only when a neighbour offers something different (smooth areas stay cheap)
+  float2 best = float2(own.x, own.y);
+  int rings = gI.y > 0 ? 2 : 1;
+  for (int r = 0; r < rings; r++) {
+    int d = r == 0 ? gI.x : gI.y;
+    for (int k = 0; k < 9; k++) {
+      int ox = (k % 3 - 1) * d, oy = (k / 3 - 1) * d;
+      if (ox == 0 && oy == 0) continue;
+      float4 c4 = ldc(T2, gDim, p.x + ox, p.y + oy);
+      float2 c = float2(c4.x, c4.y);
+      float dev = sqrt((c.x - own.x) * (c.x - own.x) + (c.y - own.y) * (c.y - own.y));
+      if (dev < 0.5) continue;                 // practically the same hypothesis
+      if (bestC < 0.0) {
+        for (int j = 0; j < 3; j++)
+          for (int i = 0; i < 3; i++) a[j * 3 + i] = ldc(T0, gDim, p.x + i - 1, p.y + j - 1).x;
+        bestC = 0.0;
+        for (int j = 0; j < 3; j++)
+          for (int i = 0; i < 3; i++)
+            bestC += abs(a[j * 3 + i] - bilc(T1, gDim, float2((float)(p.x + i - 1) + own.x, (float)(p.y + j - 1) + own.y)).x);
+      }
+      float cost = gF.x * dev;
+      for (int j = 0; j < 3; j++)
+        for (int i = 0; i < 3; i++)
+          cost += abs(a[j * 3 + i] - bilc(T1, gDim, float2((float)(p.x + i - 1) + c.x, (float)(p.y + j - 1) + c.y)).x);
+      if (cost < bestC) { bestC = cost; best = c; }
+    }
+  }
+  U0[p] = float4(best.x, best.y, 0.0, 0.0);
+}
+AE_KERNEL(flow_cand)
+
 // flow_up: T0 = coarse flow (size gDim2) -> U0 = bilinear x2 upsample, values multiplied by gF.x (= 2)
 void k_flow_up(int2 p) {
   float4 v = resize_bil(T0, gDim2, gDim, p);
@@ -263,7 +311,7 @@ AE_KERNEL(flow_up)
 
 // ------------------------------------------------------------------------------------------------ 4. projection to time t
 // proj_weight: T0 = gray A, T1 = gray B, T2 = F01, T3 = F10 -> U0 = (w0, w1, 0, 0), w = exp(-alpha*|photometric error| + gamma*|flow|)
-// gF = (alpha, gamma)
+// gF = (alpha, gamma, edge margin in px)
 void k_proj_weight(int2 p) {
   float4 f01 = T2.Load(int3(p.x, p.y, 0)), f10 = T3.Load(int3(p.x, p.y, 0));
   float g0 = T0.Load(int3(p.x, p.y, 0)).x, g1 = T1.Load(int3(p.x, p.y, 0)).x;
@@ -271,7 +319,11 @@ void k_proj_weight(int2 p) {
   float w0v = bilc(T0, gDim, float2((float)p.x + f10.x, (float)p.y + f10.y)).x;
   float z0 = -gF.x * abs(g0 - w1v) + gF.y * sqrt(f01.x * f01.x + f01.y * f01.y);
   float z1 = -gF.x * abs(g1 - w0v) + gF.y * sqrt(f10.x * f10.x + f10.y * f10.y);
-  U0[p] = float4(exp(z0), exp(z1), 0.0, 0.0);
+  // a flow whose target lies outside the other frame has no match (content entering / leaving at the frame edge): it must not
+  // be splatted; the hole it leaves is filled from the valid neighbours by push-pull
+  float v0 = inb(float2((float)p.x + f01.x, (float)p.y + f01.y), gDim, gF.z);
+  float v1 = inb(float2((float)p.x + f10.x, (float)p.y + f10.y), gDim, gF.z);
+  U0[p] = float4(exp(z0) * v0, exp(z1) * v1, 0.0, 0.0);
 }
 AE_KERNEL(proj_weight)
 
@@ -348,14 +400,57 @@ void k_occl_cues(int2 p) {
 }
 AE_KERNEL(occl_cues)
 
+// proj_advect: derive the projected flows / occlusion cues of time t from those already built for time gF.x (= tRef) -- a few small passes instead of the whole
+// splat + push-pull + cue chain for every extra generated frame of the same source pair.
+// T0 = projected flows at tRef (ft0 = -tRef*v, ft1 = (1-tRef)*v, so v = ft1 - ft0), T1 = cues at tRef.  U0 = projected flows at t, U1 = cues; gF = (tRef, t).
+// The point that is at p at time t was at p + (tRef - t) * v at time tRef (it moves with its own motion v), so its motion is read there
+// (two fixed-point steps; exact for smooth motion, and at a motion boundary it moves the boundary by the right amount).
+void k_proj_advect(int2 p) {
+  float4 f = T0.Load(int3(p.x, p.y, 0));
+  float2 v = float2(f.z - f.x, f.w - f.y);
+  float k = gF.x - gF.y;
+  float2 q = float2((float)p.x + k * v.x, (float)p.y + k * v.y);
+  float4 g = bilc(T0, gDim, q);
+  v = float2(g.z - g.x, g.w - g.y);
+  q = float2((float)p.x + k * v.x, (float)p.y + k * v.y);
+  g = bilc(T0, gDim, q);
+  v = float2(g.z - g.x, g.w - g.y);
+  U0[p] = float4(-gF.y * v.x, -gF.y * v.y, (1.0 - gF.y) * v.x, (1.0 - gF.y) * v.y);
+  U1[p] = bilc(T1, gDim, q);
+}
+AE_KERNEL(proj_advect)
+
 // ------------------------------------------------------------------------------------------------ 5. static HUD mask, scene cut
-// static_diff: T0, T1 = the two BGRA8 frames -> U0.x = 1 where both are (nearly) pixel identical. gF.x = threshold in 0..255 units
+// static_diff: T0, T1 = the two BGRA8 frames -> U0 = (1 where both are (nearly) pixel identical, change in 0..255 units, 0, 0). gF.x = threshold in 0..255 units
 void k_static_diff(int2 p) {
   float4 a = T0.Load(int3(p.x, p.y, 0)), b = T1.Load(int3(p.x, p.y, 0));
   float d = max(abs(a.x - b.x), max(abs(a.y - b.y), abs(a.z - b.z))) * 255.0;
-  U0[p] = float4(d <= gF.x + 0.01 ? 1.0 : 0.0, 0.0, 0.0, 0.0);
+  U0[p] = float4(d <= gF.x + 0.01 ? 1.0 : 0.0, d, 0.0, 0.0);
 }
 AE_KERNEL(static_diff)
+
+// static_dilate: T0 = (static, change, count) -> U0 = (static, own change, count of static pixels along the line of 2*gI.z+1 pixels in direction (gI.x, gI.y), 0).
+// Two passes (h then v; the second one sums the first one's counts) give the number of static pixels in a (2r+1)^2 window.
+void k_static_dilate(int2 p) {
+  float m = 0.0;
+  for (int k = -gI.z; k <= gI.z; k++) {
+    float4 c = ldc(T0, gDim, p.x + k * gI.x, p.y + k * gI.y);
+    m += gI.w != 0 ? c.z : c.x;                 // first pass counts the static lane, second pass adds up those counts
+  }
+  float4 o = T0.Load(int3(p.x, p.y, 0));
+  U0[p] = float4(o.x, o.y, m, 0.0);
+}
+AE_KERNEL(static_dilate)
+
+// static_gate: T0 = original (static, change), T1 = window counts -> U0.x = 1 for the pixels that are static, plus the ones that sit in a dense cluster of
+// static pixels (>= gF.y of the window: the soft rim of a glyph / icon, anti-aliased over a moving background so not pixel identical) and changed
+// only moderately (<= gF.x, 0..255 units). Isolated identical pixels in moving content do not form a cluster and are left alone.
+void k_static_gate(int2 p) {
+  float4 o = T0.Load(int3(p.x, p.y, 0)), d = T1.Load(int3(p.x, p.y, 0));
+  float m = (o.x > 0.5 || (d.z >= gF.y && o.y <= gF.x)) ? 1.0 : 0.0;
+  U0[p] = float4(m, 0.0, 0.0, 0.0);
+}
+AE_KERNEL(static_gate)
 
 // cut_rows: T0/T1 = RGB thumbnails of frame A/B (size gDim2). One thread per row -> B2[1 + row] = sum of mean-over-channels |a-b| * 65536
 void k_cut_rows(int2 p) {
@@ -378,7 +473,7 @@ AE_KERNEL(cut_final)
 
 // ------------------------------------------------------------------------------------------------ 6. synthesis at full resolution
 // synth: T0 = frame A, T1 = frame B (BGRA8), T2 = projected flows (flow-res), T3 = occlusion cues (flow-res), T4 = static mask.
-// U0 = output (RGBA8). gDim = output size, gDim2 = flow-res size, gF = (t, occl_sigma), gI.x = 1: sample the two source frames with the clamped bicubic (sharper), 0: bilinear
+// U0 = output (RGBA8). gDim = output size, gDim2 = flow-res size, gF = (t, occl_sigma, edge margin in px), gI.x = 1: sample the two source frames with the clamped bicubic (sharper), 0: bilinear
 void k_synth(int2 p) {
   float4 src = T0.Load(int3(p.x, p.y, 0));
   if (B2[0] != 0) { U0[p] = float4(src.x, src.y, src.z, 1.0); return; }     // scene cut: do not ghost, show the real frame
@@ -392,8 +487,8 @@ void k_synth(int2 p) {
   if (gI.x != 0) { i0 = bicc(T0, gDim, q0); i1 = bicc(T1, gDim, q1); }
   else { i0 = bilc(T0, gDim, q0); i1 = bilc(T1, gDim, q1); }
   float s2 = gF.y * gF.y;
-  float wa = (1.0 - t) * exp(-(cc.x * cc.x) / s2);
-  float wb = t * exp(-(cc.y * cc.y) / s2);
+  float wa = (1.0 - t) * exp(-(cc.x * cc.x) / s2) * inb(q0, gDim, gF.z);     // a sample outside the real frame is no information: use the other frame
+  float wb = t * exp(-(cc.y * cc.y) / s2) * inb(q1, gDim, gF.z);
   float a = (wa + 1.0e-4 * (1.0 - t)) / (wa + wb + 1.0e-4);
   float sm = T4.Load(int3(p.x, p.y, 0)).x;
   float r = a * i0.x + (1.0 - a) * i1.x, g = a * i0.y + (1.0 - a) * i1.y, b = a * i0.z + (1.0 - a) * i1.z;

@@ -35,6 +35,7 @@ void usage() {
       "  --target-fps N                     show N frames per second instead (e.g. 90 from a 40 fps game; whole multiples use the lowest-delay schedule)\n"
       "  --flow PERCENT                     Flow Scale: motion is estimated at this % of the picture size (100, 50, 33, 25, 20). Default: automatic\n"
       "  --perf                             Performance mode (about 40 % fewer GPU passes, slightly less exact at very fast motion)\n"
+      "  --static-thr N                     HUD detector tolerance, 0..255 levels (default 0 = exactly identical pixels; try 1-2 if a dithered HUD ghosts)\n"
       "  --no-sharp-warp                    sample generated frames with bilinear instead of the sharper bicubic (slightly cheaper, softer)\n"
       "  --no-auto                          do not let the quality controller change Flow Scale / Performance mode while running\n"
       "  --upscale off|nearest|bilinear|bicubic|lanczos|ai   scale the captured game window up to the monitor (use with --capture window)\n"
@@ -91,6 +92,7 @@ int WINAPI WinMain(HINSTANCE inst, HINSTANCE, LPSTR, int) {
     else if (a == "--synthetic") s.synthetic = true;
     else if (a == "--no-cut") s.noCut = true;
     else if (a == "--no-sharp-warp") s.noSharpWarp = true;
+    else if (a == "--static-thr") s.staticThr = (float)std::atof(val().c_str());
     else if (a == "--no-exclude") s.noExclude = true;
     else if (a == "--mode") s.mode = val();
     else if (a == "--mult") s.mult = std::atoi(val().c_str());

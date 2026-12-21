@@ -455,6 +455,7 @@ int runLiveImpl(const Settings& sIn, const std::atomic<bool>& stop, const Logger
     cfg.flowFactor = governed ? gov.level().factor : baseFactor;
     cfg.detectCuts = !s.noCut;
     cfg.sharpWarp = !s.noSharpWarp;
+    cfg.staticThr = s.staticThr;
     cfg = withPerformanceMode(cfg, governed ? gov.level().perf : s.perf);
     pl.eng.reset(new Engine(be, cfg));
     pl.slot[0] = pl.eng->newInput();
@@ -507,6 +508,7 @@ int runLiveImpl(const Settings& sIn, const std::atomic<bool>& stop, const Logger
   long long lastSrc = 0, nextTick = 0;
   long long statT0 = qpcNow(), winCheck = qpcNow();
   int srcCount = 0, outCount = 0, statTicks = 0, errStreak = 0, paced = 0, late = 0, sampleIn = 60;
+  double lateSumMs = 0, lateMaxMs = 0;                  // how long after its due time each scheduled frame could be started (a slow GPU or present shows up here)
   long long frameNo = 0, lastWarn = 0;
   bool timingOpen = false, rebuilt = false;
   double gpuCostMs = -1, gpuAms = -1, gpuSms = -1;
@@ -532,21 +534,24 @@ int runLiveImpl(const Settings& sIn, const std::atomic<bool>& stop, const Logger
     be.endFrameTiming();
     std::vector<std::pair<std::string, double>> st;
     if (!be.stageTimes(st)) return;
-    double A = 0, S = 0, U = 0;
+    // A = analysis (once per source pair), R = flow projection + cues (built once per pair, paid by the first generated frame),
+    // L = what every generated frame costs (derive its flows from the projection + warp/blend), U = upscaling of every shown frame
+    double A = 0, R = 0, L = 0, U = 0;
     std::string line = "GPU ms:";
     for (auto& e : st) {
       char t[64];
       std::snprintf(t, sizeof t, " %s=%.2f", e.first.c_str(), e.second);
       line += t;
       if (e.first == "gray" || e.first == "flow" || e.first == "static" || e.first == "cut") A += e.second;
-      else if (e.first == "project" || e.first == "pushpull" || e.first == "synth") S += e.second;
+      else if (e.first == "project" || e.first == "pushpull" || e.first == "cues") R += e.second;
+      else if (e.first == "advect" || e.first == "synth") L += e.second;
       else if (e.first == "upscale") U += e.second;
     }
     const double Pn = est.ready() ? est.period() : 1.0 / 30;
     const double srcFps = 1.0 / Pn;
     const double outPer = sch.kind == Schedule::Fixed ? (double)sch.n : (sch.kind == Schedule::Adaptive ? std::max(1.0, s.targetFps / srcFps) : 1.0);
-    gpuAms = A; gpuSms = S + U;
-    gpuCostMs = A + (outPer - 1.0) * S + outPer * U;
+    gpuAms = A; gpuSms = R + L + U;                      // = GPU time until the first generated frame is ready
+    gpuCostMs = A + R + (outPer - 1.0) * L + outPer * U;
     char t[160];
     std::snprintf(t, sizeof t, "  -> %.2f ms of GPU per source frame (budget %.1f ms)", gpuCostMs, Pn * 1000.0);
     if (s.stats) say(line + t); else logLine(line + t);
@@ -667,7 +672,9 @@ int runLiveImpl(const Settings& sIn, const std::atomic<bool>& stop, const Logger
           const std::vector<pacing::Step> plan = pacing::fixedPlan(sch.n, P);
           for (const pacing::Step& st : plan) {
             paced++;
-            if (waitUntil(t0 + (long long)(st.offset * freq), timer, freq, 0.5 * P / sch.n)) late++;
+            const long long due = t0 + (long long)(st.offset * freq);
+            if (waitUntil(due, timer, freq, 0.5 * P / sch.n)) late++;
+            { const double lm = 1000.0 * (double)(qpcNow() - due) / freq; if (lm > 0) { lateSumMs += lm; if (lm > lateMaxMs) lateMaxMs = lm; } }
             if (st.real) showReal(f1); else { showGen(f0, f1, (float)st.t); closeTiming(); }
             if (rebuilt) break;                           // the quality controller built a new Engine: f0 / f1 are gone
           }
@@ -709,6 +716,11 @@ int runLiveImpl(const Settings& sIn, const std::atomic<bool>& stop, const Logger
       char t[200];
       std::snprintf(t, sizeof t, "source %.1f fps -> output %.1f fps", srcFps, outFps);
       if (statTicks == 1 || statTicks % 5 == 0) say(t); else logLine(t);
+      if (paced > 0) {                                  // measured pacing: how far behind its due time the average / worst frame was handed over
+        char pl2[200];
+        std::snprintf(pl2, sizeof pl2, "pacing: %d scheduled frames, %d late, mean start lateness %.2f ms, worst %.2f ms", paced, late, lateSumMs / paced, lateMaxMs);
+        logLine(pl2);
+      }
       wchar_t title[128];
       std::swprintf(title, 128, L"AETHERFRAME  %.0f -> %.0f fps", srcFps, outFps);
       pres.setTitle(title);
@@ -756,6 +768,7 @@ int runLiveImpl(const Settings& sIn, const std::atomic<bool>& stop, const Logger
         if (pres.clientRectOnScreen(anchor)) osd.update(o, anchor);
       }
       srcCount = outCount = paced = late = 0;
+      lateSumMs = lateMaxMs = 0;
       statT0 = qpcNow();
     }
   }

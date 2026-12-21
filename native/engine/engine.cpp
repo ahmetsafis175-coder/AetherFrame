@@ -36,6 +36,7 @@ Engine::Engine(Backend& be, const Config& cfg) : be_(be), cfg_(cfg) {
 
   staticMask_ = tex(cfg_.W, cfg_.H);
   staticTmp_ = tex(cfg_.W, cfg_.H);
+  staticAux_ = tex(cfg_.W, cfg_.H);
 
   // --- synthesis scratch (flow resolution)
   wt_ = tex(fw_, fh_);
@@ -43,6 +44,8 @@ Engine::Engine(Backend& be, const Config& cfg) : be_(be), cfg_(cfg) {
   valid_ = tex(fw_, fh_);
   ft_ = tex(fw_, fh_);
   cues_ = tex(fw_, fh_);
+  ftT_ = tex(fw_, fh_);
+  cuesT_ = tex(fw_, fh_);
   num_ = be_.newBuf(fw_ * fh_ * 4);
   den_ = be_.newBuf(fw_ * fh_);
   // push-pull pyramid: up to ppLevels pyrDowns, stop when the smaller side drops below 4
@@ -128,8 +131,8 @@ void Engine::lkStep(Level& L, const Img& A, const Img& B, const Img& flowIn, con
   b = Bind();
   b.t[0] = A.id; b.t[1] = s.warp.id; b.u[0] = s.prodA.id; b.u[1] = s.prodB.id;
   go(K::lk_prod, b, p);
-  blur(s.prodA, s.tmpA, s.blA, 0);
-  blur(s.prodB, s.tmpB, s.blB, 0);
+  blur(s.prodA, s.tmpA, s.blA, cfg_.lkWindow);
+  blur(s.prodB, s.tmpB, s.blB, cfg_.lkWindow);
   // Newton step + confidence
   b = Bind();
   p = dims(A);
@@ -137,7 +140,7 @@ void Engine::lkStep(Level& L, const Img& A, const Img& B, const Img& flowIn, con
   b.t[0] = s.blA.id; b.t[1] = s.blB.id; b.t[2] = flowIn.id; b.u[0] = s.solve.id; b.u[1] = s.smooth.id;
   go(K::lk_solve, b, p);
   // confidence-weighted smoothing, then 3x3 median
-  blur(s.smooth, s.smTmp, s.smBl, 0);
+  blur(s.smooth, s.smTmp, s.smBl, cfg_.lkWindow);
   b = Bind();
   p = dims(A);
   b.t[0] = s.solve.id; b.t[1] = s.smBl.id; b.u[0] = s.mix.id;
@@ -149,6 +152,35 @@ void Engine::lkStep(Level& L, const Img& A, const Img& B, const Img& flowIn, con
 
 void Engine::analyze(const Img& f0, const Img& f1) {
   const int n = (int)lv_.size();
+  refValid_ = false;                                   // a new source pair: the cached flow projection is stale
+  // ---- static (HUD) mask at full resolution -------------------------------------------------------------
+  be_.beginStage("static");
+  {
+    Bind b;
+    Params p = dims(staticMask_);
+    p.f[0] = cfg_.staticThr;
+    b.t[0] = f0.id; b.t[1] = f1.id; b.u[0] = staticAux_.id;
+    go(K::static_diff, b, p);
+    if (cfg_.staticDilate > 0) {
+      for (int pass = 0; pass < 2; pass++) {              // square max filter (h then v), then keep the rim pixels that changed only moderately
+        Bind c;
+        Params q = dims(staticMask_);
+        q.i[0] = pass == 0 ? 1 : 0; q.i[1] = pass == 0 ? 0 : 1; q.i[2] = cfg_.staticDilate; q.i[3] = pass;
+        c.t[0] = (pass == 0 ? staticAux_ : staticTmp_).id; c.u[0] = (pass == 0 ? staticTmp_ : staticMask_).id;
+        go(K::static_dilate, c, q);
+      }
+      Bind g;
+      Params q = dims(staticMask_);
+      q.f[0] = cfg_.staticRimMax; q.f[1] = cfg_.staticCluster;
+      g.t[0] = staticAux_.id; g.t[1] = staticMask_.id; g.u[0] = staticTmp_.id;
+      go(K::static_gate, g, q);
+      blur(staticTmp_, staticAux_, staticMask_, 1);
+    } else {
+      blur(staticAux_, staticTmp_, staticMask_, 1);
+    }
+  }
+  be_.endStage();
+
   // ---- luminance pyramids ------------------------------------------------------------------------
   be_.beginStage("gray");
   for (int k = 0; k < 2; k++) {
@@ -190,26 +222,25 @@ void Engine::analyze(const Img& f0, const Img& f1) {
         go(K::flow_up, b, p);
       }
       int cur = 0;
+      auto cand = [&]() {
+        Bind c;
+        Params q = dims(L.flow[dir][cur]);
+        q.f[0] = cfg_.candLambda; q.i[0] = cfg_.candD1; q.i[1] = cfg_.candD2;
+        c.t[0] = L.g[a].id; c.t[1] = L.g[bI].id; c.t[2] = L.flow[dir][cur].id; c.u[0] = L.flow[dir][1 - cur].id;
+        go(K::flow_cand, c, q);
+        cur = 1 - cur;
+      };
+      if (l < n - 1 && ((cfg_.candMask >> l) & 1)) cand();
       const int iters = cfg_.itersFine + std::min(l, cfg_.itersCoarse - cfg_.itersFine);
       for (int it = 0; it < iters; it++) {
+        if (it > 0 && l < n - 1 && ((cfg_.candMask >> (8 + l)) & 1)) cand();
         lkStep(L, L.g[a], L.g[bI], L.flow[dir][cur], L.flow[dir][1 - cur]);
         cur = 1 - cur;
       }
+      if ((cfg_.candMask >> 16) & 1) { if (l == 0) cand(); }
       prev = L.flow[dir][cur];
     }
     (dir == 0 ? f01_ : f10_) = prev;
-  }
-  be_.endStage();
-
-  // ---- static (HUD) mask at full resolution -------------------------------------------------------------
-  be_.beginStage("static");
-  {
-    Bind b;
-    Params p = dims(staticMask_);
-    p.f[0] = cfg_.staticThr;
-    b.t[0] = f0.id; b.t[1] = f1.id; b.u[0] = staticMask_.id;
-    go(K::static_diff, b, p);
-    blur(staticMask_, staticTmp_, staticMask_, 1);
   }
   be_.endStage();
 
@@ -243,14 +274,14 @@ void Engine::analyze(const Img& f0, const Img& f1) {
   be_.endStage();
 }
 
-void Engine::synthesize(const Img& f0, const Img& f1, float t) {
+void Engine::buildProjection(float t) {
   const Level& L0 = lv_[0];
   // ---- flow projection to time t ---------------------------------------------------------------------------
   be_.beginStage("project");
   {
     Bind b;
     Params p = dims(wt_);
-    p.f[0] = cfg_.splatAlpha; p.f[1] = cfg_.splatGamma;
+    p.f[0] = cfg_.splatAlpha; p.f[1] = cfg_.splatGamma; p.f[2] = cfg_.edgeMargin;
     b.t[0] = L0.g[0].id; b.t[1] = L0.g[1].id; b.t[2] = f01_.id; b.t[3] = f10_.id; b.u[0] = wt_.id;
     go(K::proj_weight, b, p);
   }
@@ -299,21 +330,49 @@ void Engine::synthesize(const Img& f0, const Img& f1, float t) {
   }
   be_.endStage();
 
-  // ---- occlusion cues + final warp/blend at full resolution --------------------------------------------------
-  be_.beginStage("synth");
+  // ---- occlusion cues -------------------------------------------------------------------------------------
+  be_.beginStage("cues");
   {
     Bind b;
     Params p = dims(cues_);
     b.t[0] = f01_.id; b.t[1] = f10_.id; b.t[2] = ft_.id; b.u[0] = cues_.id;
     go(K::occl_cues, b, p);
   }
+  be_.endStage();
+  refValid_ = true;
+  tRef_ = t;
+}
+
+void Engine::synthesize(const Img& f0, const Img& f1, float t) {
+  // ---- projected flows + cues for time t ----------------------------------------------------------------------
+  if (!cfg_.reuseProjection) {
+    buildProjection(t);
+    curFt_ = &ft_; curCues_ = &cues_;
+  } else {
+    if (!refValid_) buildProjection(cfg_.refTime);      // the first generated frame of a source pair pays for it; the others only derive
+    if (std::fabs(t - tRef_) < 1e-4f) {
+      curFt_ = &ft_; curCues_ = &cues_;
+    } else {
+      be_.beginStage("advect");
+      Bind b;
+      Params p = dims(ftT_);
+      p.f[0] = tRef_; p.f[1] = t;
+      b.t[0] = ft_.id; b.t[1] = cues_.id; b.u[0] = ftT_.id; b.u[1] = cuesT_.id;
+      go(K::proj_advect, b, p);
+      be_.endStage();
+      curFt_ = &ftT_; curCues_ = &cuesT_;
+    }
+  }
+
+  // ---- final warp/blend at full resolution --------------------------------------------------------------------
+  be_.beginStage("synth");
   {
     Bind b;
     Params p = dims(out_);
     p.dim2[0] = fw_; p.dim2[1] = fh_;
-    p.f[0] = t; p.f[1] = cfg_.occlSigma;
+    p.f[0] = t; p.f[1] = cfg_.occlSigma; p.f[2] = cfg_.edgeMargin * (float)out_.w / (float)fw_;
     p.i[0] = cfg_.sharpWarp ? 1 : 0;
-    b.t[0] = f0.id; b.t[1] = f1.id; b.t[2] = ft_.id; b.t[3] = cues_.id; b.t[4] = staticMask_.id;
+    b.t[0] = f0.id; b.t[1] = f1.id; b.t[2] = curFt_->id; b.t[3] = curCues_->id; b.t[4] = staticMask_.id;
     b.b[2] = cutBuf_; b.u[0] = out_.id;
     go(K::synth, b, p);
   }

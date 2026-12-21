@@ -34,6 +34,33 @@ Image enhancement (upscaler + sharpening) is measured the same way with `tools/m
 
 Tried and **not** shipped: a small convolutional network (3-4 layers, 8-16 channels, trained in numpy on the same synthetic data) reached only about +0.1 dB over the 216-filter AI mode at 16 times the arithmetic; and a learned post-filter for generated frames gave no PSNR gain (it only raised clarity a few points). The bicubic warp fixes the blur at its source instead.
 
+**Large motion, frame edges, occlusions, HUD, cost split (v0.1.5)** — measured with `tools/bench_motion.py` (synthetic scenes rendered from a continuous-time model, so the exact in-between frame is known; the engine is the CPU build of the same HLSL kernels; generated frames at t = 1/4, 1/3, 1/2, 2/3, 3/4 of each pair are scored; 960x540, flow factor 2). Old = v0.1.4 behaviour, new = this version. PSNR against the exact frame:
+
+| scene | old | new |
+|---|---|---|
+| pure pan 24 / 36 / 48 / 64 px per source frame | 38.8 / 38.3 / 29.7 / 25.1 dB | 48.6 / 49.4 / 38.6 / 43.4 dB |
+| frame-edge strip (content entering / leaving) | 25.5 dB | 36.1 dB |
+| repeating stripes (20 px period at 9 px / 24 px at 11 px), grid, fence | 34.0 / 33.5 / 28.0 / 29.3 dB | 56.1 / 46.5 / 29.8 / 29.4 dB |
+| band around objects crossing the background (halo / ghost zone), normal / fast objects | 24.9 / 24.9 dB, mean abs. error 8.8 / 8.7 | 25.9 / 25.6 dB, mean abs. error 5.9 / 5.6 |
+| HUD (opaque + half transparent) over a moving background, HUD +/-26 px | 31.3 / 24.3 dB | 33.1 / 27.1 dB |
+| mean over all 18 scenes | 32.2 dB | 38.9 dB |
+
+What changed: (1) the motion pyramid goes one level deeper (5 levels at 480x270 instead of 4) -- the largest single gain for large motion and repeating patterns; (2) a flow whose target lies outside the other frame is not splatted any more and a sample that falls outside the real frame gets no blend weight, so content entering or leaving at the frame edge comes from the frame that actually has it and the hole is filled from the valid neighbours (this was the reason edges and big pans collapsed); (3) multi-hypothesis flow selection (`flow_cand`): after the coarse-to-fine solver upsamples to a level, every pixel may adopt the flow of a neighbour 4 or 12 px away if that matches the other frame better (on every level, the finest included), which stops a fast object from dragging the flow of the background next to it (share of background pixels with flow within 1 px of the truth, by distance from a fast object, `occl` scene: 0-4 px 2 % -> 12 %, 4-8 px 4 % -> 45 %, 8-20 px 21 % -> 80 %; the error of the picture around the object drops by about a third, less than the flow itself -- real halo behaviour in a game is not measured here); (4) the HUD detector asks for exactly identical pixels (tolerance 0, `--static-thr N` to relax it for a dithered HUD) because tolerance 3 froze isolated "identical" pixels of moving content, and it grows the mask only around dense clusters of identical pixels so the soft rim of a glyph is part of the HUD; the mask no longer distorts the background behind and around it. Two ideas did not help and are not in the code: ignoring HUD pixels inside the motion solver, and growing the mask from edge pixels (it froze moving grass).
+
+**Cost split.** The flow projection (splat + push-pull + occlusion cues, 24 dispatches) used to be rebuilt for every generated frame. It is now built once per source pair at t = 1/2 by the first generated frame; every other generated frame derives its flows from it in one small pass (`proj_advect`: the point that is at p at time t was at p + (1/2 - t)v at time 1/2) and then warps/blends. Quality is unchanged on average (all 82 scored frames, mean over frames: 38.19 dB with the reuse vs 38.07 dB with a projection built for every t; the worst single frame is 0.4 dB lower; self-test at t = 1/4 and 3/4: 35.04 vs 35.22 dB). Counted per source pair on the CPU build (dispatches are exact; MB = texel bytes read + written, no cache model, a hardware-independent proxy -- *not* GPU milliseconds), 960x540:
+
+| | x2 | x3 | x4 | x8 |
+|---|---|---|---|---|
+| dispatches old -> new | 335 -> 328 (-2 %) | 361 -> 331 (-8 %) | 387 -> 332 (-14 %) | 491 -> 340 (-31 %) |
+| texel traffic old -> new, mean of `occl` and `pan24` | 2324 -> 2161 MB (-7 %) | 2570 -> 2358 (-8 %) | 2817 -> 2497 (-11 %) | 3803 -> 3169 (-17 %) |
+| texel traffic old -> new, texture-rich worst case (`occl`) | 2324 -> 2393 (+3 %) | 2570 -> 2590 (+1 %) | 2817 -> 2729 (-3 %) | 3803 -> 3401 (-11 %) |
+
+The analysis uses fewer Lucas-Kanade steps (one on the finest level, three on the coarser ones, because the candidate selection supplies the good start) but runs the candidate selection on every level: 2077 -> 1682 MB on `pan24`, 2077 -> 2146 MB (+3 %) on the texture-rich `occl`. The first generated frame costs 12 % more (247 -> 276 MB); analysis + first generated frame, i.e. the work before the first generated picture can be shown, is between -16 % and +4 % of the old one (the budget allowed up to +60 %; it was not needed). Every later generated frame needs 2 instead of 26 dispatches and 168 instead of 247 MB (the full-resolution warp, 138 MB, is what is left). So x3 is about equal in the worst case and cheaper on average, x4 is cheaper in both, and the gap widens with the multiplier. Run `ae_cpu_test --f0 a.ppm --f1 b.ppm --factor 2 --multi 4` to see the table for any pair; the self-test prints the same split.
+
+**Latency.** The unavoidable part is unchanged: the newer real frame is shown (N-1)/N of a source period after it arrived (x2: P/2). What changed is only the GPU work before the first generated frame can be shown (traffic proxy: -16 % to +4 % depending on the scene, so "slightly lower" holds on average but not on every picture). The OSD shows "extra delay + GPU ms" (the GPU part is measured on the card), and the log now has a line per second `pacing: N scheduled frames, K late, mean start lateness, worst` -- the measured delay of every frame against its schedule. Nothing was measured on a real GPU yet.
+
+Limits: synthetic scenes only; no real game or GPU measurement; the occlusion halo itself improved far less than the flow underneath it; `game16g4` (about 190 px between real frames) is still around 19 dB.
+
 ## Licence / الترخيص
 
 **EN** — MIT License: you may use, copy, modify, share and sell it; keep the copyright notice; no warranty. Full text: [`LICENSE`](LICENSE). Third-party components and trademarks: [`NOTICE.txt`](NOTICE.txt). This is a plain statement, not legal advice.

@@ -55,6 +55,8 @@ int main(int argc, char** argv) {
   float t = 0.5f;
   int factor = 2, repeat = 1, size = 360;
   bool unit = false, noCut = false, selftest = false, noSharp = false;
+  std::vector<std::string> sets;
+  int multi = 0;
   for (int i = 1; i < argc; i++) {
     std::string a = argv[i];
     auto next = [&]() -> std::string { if (i + 1 >= argc) throw std::runtime_error("missing value after " + a); return argv[++i]; };
@@ -69,6 +71,8 @@ int main(int argc, char** argv) {
     else if (a == "--repeat") repeat = std::atoi(next().c_str());
     else if (a == "--size") size = std::atoi(next().c_str());   // --selftest only: 360, 720 or 1080
     else if (a == "--no-cut") noCut = true;
+    else if (a == "--multi") multi = std::atoi(next().c_str());   // --f0/--f1 --multi N: one analysis + the N-1 generated frames of an xN schedule, cost of each step
+    else if (a == "--set") sets.push_back(next());      // --set key=value : any numeric Config field (tuning experiments)
     else if (a == "--no-sharp-warp") noSharp = true;   // bilinear instead of bicubic sampling of the generated frame (for A/B tests)
     else if (a == "--upscale") upIn = next();
     else if (a == "--to") { if (std::sscanf(next().c_str(), "%dx%d", &toW, &toH) != 2) throw std::runtime_error("--to needs WxH"); }
@@ -123,6 +127,36 @@ int main(int argc, char** argv) {
     ae::CpuBackend be;
     ae::Config cfg;
     cfg.W = w0; cfg.H = h0; cfg.flowFactor = factor; cfg.detectCuts = !noCut; cfg.sharpWarp = !noSharp;
+    for (const std::string& kv : sets) {
+      size_t eq = kv.find('=');
+      if (eq == std::string::npos) throw std::runtime_error("--set needs key=value");
+      std::string k = kv.substr(0, eq);
+      double v = std::atof(kv.c_str() + eq + 1);
+      if (k == "maxLevels") cfg.maxLevels = (int)v;
+      else if (k == "minCoarse") cfg.minCoarse = (int)v;
+      else if (k == "itersFine") cfg.itersFine = (int)v;
+      else if (k == "itersCoarse") cfg.itersCoarse = (int)v;
+      else if (k == "lkMaxStep") cfg.lkMaxStep = (float)v;
+      else if (k == "lkReg") cfg.lkReg = (float)v;
+      else if (k == "lkConfK") cfg.lkConfK = (float)v;
+      else if (k == "splatAlpha") cfg.splatAlpha = (float)v;
+      else if (k == "splatGamma") cfg.splatGamma = (float)v;
+      else if (k == "occlSigma") cfg.occlSigma = (float)v;
+      else if (k == "reuseProjection") cfg.reuseProjection = v != 0;
+      else if (k == "refTime") cfg.refTime = (float)v;
+      else if (k == "staticDilate") cfg.staticDilate = (int)v;
+      else if (k == "staticCluster") cfg.staticCluster = (float)v;
+      else if (k == "staticRimMax") cfg.staticRimMax = (float)v;
+      else if (k == "lkWindow") cfg.lkWindow = (int)v;
+      else if (k == "candMask") cfg.candMask = (int)v;
+      else if (k == "candD1") cfg.candD1 = (int)v;
+      else if (k == "candD2") cfg.candD2 = (int)v;
+      else if (k == "candLambda") cfg.candLambda = (float)v;
+      else if (k == "edgeMargin") cfg.edgeMargin = (float)v;
+      else if (k == "staticThr") cfg.staticThr = (float)v;
+      else if (k == "ppLevels") cfg.ppLevels = (int)v;
+      else throw std::runtime_error("unknown --set key " + k);
+    }
     ae::Engine eng(be, cfg);
     ae::Img i0 = eng.newInput(), i1 = eng.newInput();
     std::vector<unsigned char> bgra((size_t)w0 * h0 * 4);
@@ -132,6 +166,34 @@ int main(int argc, char** argv) {
     };
     up(a, i0);
     up(b, i1);
+    if (multi >= 2) {
+      // cost of one source pair at xN: analysis once, then every generated frame. Dispatches and texel traffic are exact and hardware
+      // independent; milliseconds are single-thread CPU time of the same kernels (only the ratios mean something).
+      auto snap = [&](double& ms, double& mb, int& disp) {
+        ms = 0; mb = 0;
+        for (auto& kv : be.stageMs()) ms += kv.second;
+        for (auto& kv : be.stageReadMB()) mb += kv.second;
+        for (auto& kv : be.stageWriteMB()) mb += kv.second;
+        disp = eng.stats().dispatches;
+      };
+      eng.resetStats(); be.resetTimes();
+      eng.analyze(i0, i1);
+      double aMs, aMb; int aD;
+      snap(aMs, aMb, aD);
+      std::printf("multi x%d  size %dx%d  flow-res %dx%d\n", multi, w0, h0, w0 / factor, h0 / factor);
+      std::printf("  analysis (once per source pair)   %4d dispatches  %8.1f MB  %8.1f ms\n", aD, aMb, aMs);
+      double sumMb = aMb, sumMs = aMs; int sumD = aD;
+      for (int j = 1; j < multi; j++) {
+        eng.resetStats(); be.resetTimes();
+        eng.synthesize(i0, i1, (float)j / (float)multi);
+        double ms, mb; int d;
+        snap(ms, mb, d);
+        std::printf("  generated frame %d/%d (t=%.3f)      %4d dispatches  %8.1f MB  %8.1f ms\n", j, multi, (double)j / multi, d, mb, ms);
+        sumMb += mb; sumMs += ms; sumD += d;
+      }
+      std::printf("  per source pair, total            %4d dispatches  %8.1f MB  %8.1f ms\n", sumD, sumMb, sumMs);
+      return be.oobAccesses() ? 3 : 0;
+    }
     for (int r = 0; r < repeat; r++) {
       eng.resetStats();
       be.resetTimes();
@@ -141,8 +203,15 @@ int main(int argc, char** argv) {
     std::printf("size %dx%d  flow-res %dx%d  levels %d  dispatches/pair %d  OOB accesses %lld\n", w0, h0, w0 / factor, h0 / factor,
                 eng.levelCount(), eng.stats().dispatches, be.oobAccesses());
     double total = 0;
-    for (auto& kv : be.stageMs()) { std::printf("  stage %-9s %9.1f ms (CPU)\n", kv.first.c_str(), kv.second); total += kv.second; }
-    std::printf("  total %.1f ms (CPU reference, single thread)\n", total);
+    double totRd = 0, totWr = 0, totBuf = 0;
+    for (auto& kv : be.stageMs()) {
+      const double rd = be.stageReadMB().count(kv.first) ? be.stageReadMB().at(kv.first) : 0.0;
+      const double wr = be.stageWriteMB().count(kv.first) ? be.stageWriteMB().at(kv.first) : 0.0;
+      const double bo = be.stageBufMops().count(kv.first) ? be.stageBufMops().at(kv.first) : 0.0;
+      std::printf("  stage %-9s %9.1f ms (CPU)   %8.1f MB read  %7.1f MB written  %6.2f M buffer ops\n", kv.first.c_str(), kv.second, rd, wr, bo);
+      total += kv.second; totRd += rd; totWr += wr; totBuf += bo;
+    }
+    std::printf("  total %.1f ms (CPU reference, single thread)   traffic %.1f MB read, %.1f MB written, %.2f M buffer ops\n", total, totRd, totWr, totBuf);
     std::vector<unsigned char> out((size_t)w0 * h0 * 4);
     be.download(eng.output().id, out.data(), w0 * 4);
     if (!outp.empty()) writePPM(outp, w0, h0, out);

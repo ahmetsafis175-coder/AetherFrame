@@ -66,6 +66,7 @@ inline float length(float2 a) { return std::sqrt(a.x * a.x + a.y * a.y); }
 // ---------------------------------------------------------------------------------------------------------------
 // resources: backing store is set by the CPU backend before each dispatch
 extern long long g_oob_loads;   // out-of-range Load()s (D3D returns zeros for these; a correct kernel never does it)
+extern long long g_rd_bytes, g_wr_bytes, g_buf_ops;   // traffic counters (texel bytes read / written, structured-buffer accesses): a hardware independent cost proxy
 
 enum { SHIM_F32X4 = 0, SHIM_BGRA8 = 1, SHIM_RGBA8 = 2 };
 
@@ -74,6 +75,7 @@ template <class T> struct Texture2D {
   float4 Load(int3 p) const {
     if (!data || p.x < 0 || p.y < 0 || p.x >= w || p.y >= h) { g_oob_loads++; return float4(); }
     size_t i = (size_t)p.y * w + p.x;
+    g_rd_bytes += fmt == SHIM_F32X4 ? 16 : 4;
     if (fmt == SHIM_F32X4) { const float* f = (const float*)data + i * 4; return float4(f[0], f[1], f[2], f[3]); }
     const unsigned char* b = data + i * 4; const float k = 1.0f / 255.0f;
     if (fmt == SHIM_BGRA8) return float4(b[2] * k, b[1] * k, b[0] * k, b[3] * k);   // shader sees logical (R,G,B,A)
@@ -87,6 +89,7 @@ template <class T> struct RWTexture2D {
     void operator=(float4 v) const {
       if (!t->data || x < 0 || y < 0 || x >= t->w || y >= t->h) { g_oob_loads++; return; }
       size_t i = (size_t)y * t->w + x;
+      g_wr_bytes += t->fmt == SHIM_F32X4 ? 16 : 4;
       if (t->fmt == SHIM_F32X4) { float* f = (float*)t->data + i * 4; f[0] = v.x; f[1] = v.y; f[2] = v.z; f[3] = v.w; return; }
       unsigned char* b = t->data + i * 4;
       auto q = [](float c) { return (unsigned char)(saturate(c) * 255.0f + 0.5f); };
@@ -98,7 +101,7 @@ template <class T> struct RWTexture2D {
 };
 template <class T> struct RWStructuredBuffer {
   T* data = nullptr; int n = 0;
-  T& operator[](int i) { if (!data || i < 0 || i >= n) { g_oob_loads++; static T dummy; dummy = T(); return dummy; } return data[i]; }
+  T& operator[](int i) { g_buf_ops++; if (!data || i < 0 || i >= n) { g_oob_loads++; static T dummy; dummy = T(); return dummy; } return data[i]; }
 };
 inline void InterlockedAdd(int& dst, int v) { dst += v; }   // CPU dispatch is serial; integer adds are order independent anyway
 

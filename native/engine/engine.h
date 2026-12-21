@@ -15,12 +15,22 @@ namespace ae {
 struct Config {
   int W = 0, H = 0;             // size of the captured / presented frame
   int flowFactor = 4;           // flow resolution = (W / flowFactor) x (H / flowFactor); 4 -> 480x270 for 1080p
-  int maxLevels = 5, minCoarse = 20;
-  int itersFine = 2, itersCoarse = 4;                       // iterations per level = itersFine + min(level, itersCoarse - itersFine)
+  int maxLevels = 7, minCoarse = 16;                       // pyramid depth: levels until the coarsest side is about minCoarse px (480x270 flow -> 5 levels, 960x540 -> 6)
+  int itersFine = 1, itersCoarse = 3;                       // iterations per level = itersFine + min(level, itersCoarse - itersFine)
   float lkReg = 1e-3f, lkConfK = 4e-3f, lkMaxStep = 2.5f;   // same constants as the Python reference
   float splatAlpha = 10.f, splatGamma = 0.02f;
   float occlSigma = 3.f;
-  float staticThr = 3.f;                                    // 0..255 units: pixels that changed less than this are "HUD"
+  int lkWindow = 0;                                         // Lucas-Kanade window: 0 Gaussian sigma 2 (17 taps), 2 sigma 1.5 (11 taps)
+  int candMask = 0x7F;                                         // multi-hypothesis flow selection (flow_cand): bit L = before the first LK step of pyramid level L, bit 8+L = between the LK steps of level L, bit 16 = after the last step of the finest level
+  int candD1 = 4, candD2 = 12;                               // neighbour distances (px of that pyramid level) of the two candidate rings (candD2 = 0: one ring)
+  float candLambda = 0.004f;                                // cost per px of deviation from the pixel's own flow
+  bool reuseProjection = true;                              // the flow projection (splat, push-pull, occlusion cues) is built once per source pair, at refTime, and the generated frames at other times are derived from it
+  float refTime = 0.5f;                                     // ... where it is built (the middle of the pair keeps every derived frame close to it)
+  float edgeMargin = 3.f;                                   // flow px: a match / sample closer than this to the frame edge counts less (0 outside); 0 = off
+  float staticThr = 0.f;                                    // 0..255 units: pixels that changed by at most this are "HUD" (0 = exactly identical; a larger value also catches dithered / noisy HUDs but starts to freeze moving content)
+  int staticDilate = 3;                                     // px: the static (HUD) mask grows by this much around pixel-identical ones, so soft glyph / icon edges stay part of the HUD (0 = off)
+  float staticCluster = 8.f;                                // ... when at least this many pixels of the (2*dilate+1)^2 window are static (a dense cluster, not a few accidental ones)
+  float staticRimMax = 40.f;                                // ... but only over pixels that changed by at most this (0..255 units)
   float cutThr = 0.18f;                                     // mean abs luminance change that counts as a scene cut
   float validThr = 1e-4f * 0.049787068f;                    // splat-denominator threshold (= 1e-4 * exp(-3))
   int ppLevels = 6;                                         // push-pull pyramid depth
@@ -28,9 +38,9 @@ struct Config {
   bool sharpWarp = true;                                    // generated frames sample the real frames with a clamped bicubic instead of bilinear (sharper; ~+0.4..0.9 dB, clarity 63 -> 78 %, synthetic scenes)
 };
 
-// Performance mode: fewer Lucas-Kanade iterations (1 per level, at most 2 on the coarse levels instead of 2 / 4).
-// Measured on the CPU reference at 720p: about 40 % fewer GPU dispatches for about 0.5 dB less on average (mostly at very
-// fast motion). Returns the config unchanged when off.
+// Performance mode: one Lucas-Kanade iteration less on the coarser levels (itersCoarse 3 -> 2). Measured with the CPU reference on the
+// synthetic motion benchmark (tools/bench_motion.py): about 20 % fewer GPU dispatches (323 -> 257 per source pair), about 0.1 dB less
+// on average. Returns the config unchanged when off.
 inline Config withPerformanceMode(Config c, bool on) {
   if (on) { c.itersFine = 1; c.itersCoarse = 2; }
   return c;
@@ -68,18 +78,20 @@ class Engine {
  public:
   Engine(Backend& be, const Config& cfg);
   const Config& config() const { return cfg_; }
+  void setReuseProjection(bool on) { cfg_.reuseProjection = on; refValid_ = false; }   // for A/B tests; takes effect at the next synthesize()
   void setSharpWarp(bool on) { cfg_.sharpWarp = on; }   // takes effect at the next synthesize() (nothing is rebuilt)
 
   Img newInput();                           // BGRA8 W x H texture the host fills (upload / copy from the capture)
   const Img& output() const { return out_; }          // RGBA8 W x H texture with the generated frame
   const Img& flow01() const { return f01_; }          // F32x4 flow-resolution flow fields (xy used), valid after analyze()
   const Img& flow10() const { return f10_; }
-  const Img& flowT() const { return ft_; }            // projected flows (t->0, t->1) of the last synthesize()
+  const Img& flowT() const { return curFt_ ? *curFt_ : ft_; }   // projected flows (t->0, t->1) used by the last synthesize()
   Img flowSize() const { return Img{kNone, fw_, fh_}; }
 
   const Img& blit(const Img& frame);                  // real (captured) frame -> RGBA8 texture for the presenter
   void analyze(const Img& f0, const Img& f1);
   void synthesize(const Img& f0, const Img& f1, float t);
+  void buildProjection(float t);                      // splat + push-pull + occlusion cues for time t into ft_ / cues_ (part of synthesize())
 
   const Stats& stats() const { return stats_; }
   void resetStats() { stats_ = Stats(); }
@@ -100,12 +112,15 @@ class Engine {
   int fw_ = 0, fh_ = 0;
   std::vector<Level> lv_;
   Img f01_, f10_;
-  Img staticMask_, staticTmp_;
+  Img staticMask_, staticTmp_, staticAux_;
   Buf cutBuf_ = kNone;
   Img thumb_[2];
   int thumbFactor_ = 1;
   // synthesis scratch
-  Img wt_, ftm_, valid_, ft_, cues_;
+  Img wt_, ftm_, valid_, ft_, cues_, ftT_, cuesT_;
+  bool refValid_ = false; float tRef_ = 0.5f;     // ft_ / cues_ hold the projection of tRef_ for the current source pair
+  const Img* curFt_ = nullptr;
+  const Img* curCues_ = nullptr;
   std::vector<Img> ppN_, ppD_, ppE_;
   Buf num_ = kNone, den_ = kNone;
   Img out_, blit_;

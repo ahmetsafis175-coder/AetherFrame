@@ -13,6 +13,7 @@
 
 // ---- the globals the kernels expect (cbuffer + slots) -------------------------------------------------------------
 long long g_oob_loads = 0;
+long long g_rd_bytes = 0, g_wr_bytes = 0, g_buf_ops = 0;
 Texture2D<float4> T0, T1, T2, T3, T4;
 RWTexture2D<float4> U0, U1;
 RWStructuredBuffer<int> B0, B1, B2;
@@ -58,8 +59,13 @@ void CpuBackend::download(Tex t, void* dst, int rowBytes) {
   const int bpp = x.f == Fmt::F32x4 ? 16 : 4;
   for (int y = 0; y < x.h; y++) std::memcpy((unsigned char*)dst + (size_t)y * rowBytes, &x.d[(size_t)y * x.w * bpp], (size_t)x.w * bpp);
 }
-void CpuBackend::beginStage(const char* name) { stage_ = name; stageT0_ = nowMs(); }
-void CpuBackend::endStage() { stageMs_[stage_] += nowMs() - stageT0_; }
+void CpuBackend::beginStage(const char* name) { stage_ = name; stageT0_ = nowMs(); rd0_ = g_rd_bytes; wr0_ = g_wr_bytes; bo0_ = g_buf_ops; }
+void CpuBackend::endStage() {
+  stageMs_[stage_] += nowMs() - stageT0_;
+  stageRdMB_[stage_] += (double)(g_rd_bytes - rd0_) / 1048576.0;
+  stageWrMB_[stage_] += (double)(g_wr_bytes - wr0_) / 1048576.0;
+  stageBufM_[stage_] += (double)(g_buf_ops - bo0_) / 1.0e6;
+}
 
 static int shimFmt(Fmt f) { return f == Fmt::F32x4 ? SHIM_F32X4 : (f == Fmt::BGRA8 ? SHIM_BGRA8 : SHIM_RGBA8); }
 

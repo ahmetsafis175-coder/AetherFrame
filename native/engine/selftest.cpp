@@ -202,6 +202,38 @@ int runSelfTest(Backend& be, const std::vector<SelfTestCase>& cases, int repeats
     tS /= repeats;
     const bool haveStages = be.stageTimes(stages);
 
+    // the frames of a longer schedule (x3 .. x8): the first one builds the flow projection and derives its own frame from it, every
+    // later one only derives its frame -- timed (and counted) separately because that is where the multipliers differ
+    double tF = 0, tL = 0;
+    int dA = 0, dB = 0, dF = 0, dL = 0;
+    for (int r = 0; r < repeats; r++) {
+      eng.resetStats();
+      eng.analyze(i0, i1);
+      be.finish();
+      if (r == 0) dA = eng.stats().dispatches;
+      eng.resetStats();
+      const double u0 = nowMs();
+      eng.synthesize(i0, i1, 0.25f);
+      be.finish();
+      const double u1 = nowMs();
+      if (r == 0) dF = eng.stats().dispatches;
+      eng.resetStats();
+      eng.synthesize(i0, i1, 0.75f);
+      be.finish();
+      const double u2 = nowMs();
+      if (r == 0) dL = eng.stats().dispatches;
+      tF += u1 - u0;
+      tL += u2 - u1;
+    }
+    tF /= repeats;
+    tL /= repeats;
+    {
+      eng.analyze(i0, i1);
+      eng.resetStats();
+      eng.synthesize(i0, i1, 0.5f);
+      dB = eng.stats().dispatches;
+    }
+
     std::vector<uint8_t> out((size_t)c.W * c.H * 4);
     be.download(eng.output().id, out.data(), c.W * 4);
     std::vector<uint8_t> blend(f0.size());
@@ -218,6 +250,33 @@ int runSelfTest(Backend& be, const std::vector<SelfTestCase>& cases, int repeats
       pBil = psnrBgraVsRgba(gt, o2);
       eng.setSharpWarp(true);
       eng.synthesize(i0, i1, 0.5f);
+    }
+
+    // generated frames at t = 1/4 and 3/4 (x4): derived from the cached projection vs. a projection built for that very t
+    double pD = 0, pF = 0;
+    {
+      std::vector<uint8_t> g25, g75, o;
+      renderFrame(g, 0.5f, g25);
+      renderFrame(g, 1.5f, g75);
+      o.assign((size_t)c.W * c.H * 4, 0);
+      double dsum = 0, fsum = 0;
+      for (int k = 0; k < 2; k++) {
+        const float tt = k == 0 ? 0.25f : 0.75f;
+        eng.setReuseProjection(true);
+        eng.analyze(i0, i1);
+        eng.synthesize(i0, i1, 0.5f);                 // builds the projection (as the first frame of an x2 / x4 pair does)
+        eng.synthesize(i0, i1, tt);
+        be.download(eng.output().id, o.data(), c.W * 4);
+        dsum += psnrBgraVsRgba(k == 0 ? g25 : g75, o);
+        eng.setReuseProjection(false);
+        eng.analyze(i0, i1);
+        eng.synthesize(i0, i1, tt);
+        be.download(eng.output().id, o.data(), c.W * 4);
+        fsum += psnrBgraVsRgba(k == 0 ? g25 : g75, o);
+      }
+      eng.setReuseProjection(true);
+      pD = dsum / 2;
+      pF = fsum / 2;
     }
 
     // flow error on the background: F01 should be -(2*v) / factor everywhere outside the object
@@ -243,8 +302,8 @@ int runSelfTest(Backend& be, const std::vector<SelfTestCase>& cases, int repeats
       }
     const double epe = cnt ? sum / cnt : -1.0;
 
-    std::snprintf(line, sizeof line, "=== %dx%d, flow resolution %dx%d (factor %d), %d pyramid levels, %d dispatches per generated frame",
-                  c.W, c.H, c.W / c.factor, c.H / c.factor, c.factor, eng.levelCount(), eng.stats().dispatches);
+    std::snprintf(line, sizeof line, "=== %dx%d, flow resolution %dx%d (factor %d), %d pyramid levels",
+                  c.W, c.H, c.W / c.factor, c.H / c.factor, c.factor, eng.levelCount());
     log << line << "\n";
     std::snprintf(line, sizeof line, "  quality   PSNR vs exact middle frame: AETHERFRAME %.2f dB | repeat %.2f dB | 50/50 blend %.2f dB   (background flow error %.3f px at flow resolution)",
                   pOut, pRep, pBl, epe);
@@ -257,16 +316,22 @@ int runSelfTest(Backend& be, const std::vector<SelfTestCase>& cases, int repeats
       for (auto& s : stages) { std::snprintf(line, sizeof line, " %s=%.2f", s.first.c_str(), s.second); log << line; }
       log << "\n";
     }
-    std::snprintf(line, sizeof line, "  timing    analyze %.2f ms | one generated frame %.2f ms", tA, tS);
+    std::snprintf(line, sizeof line, "  derived frames (x4: t = 1/4 and 3/4)   from the cached projection %.2f dB | projection built for each t %.2f dB   [%s]", pD, pF,
+                  pD >= pF - 0.3 ? "RESULT ok" : "RESULT FAIL: deriving the frames from the cached projection loses too much");
     log << line << "\n";
-    for (int n = 2; n <= 4; n++) {
-      const double per = tA + (n - 1) * tS;
+    if (pD < pF - 0.3) failures++;
+    std::snprintf(line, sizeof line, "  dispatches   analysis %d | first generated frame %d (t = 1/2: %d) | every later generated frame %d", dA, dF, dB, dL);
+    log << line << "\n";
+    std::snprintf(line, sizeof line, "  timing       analysis %.2f ms | first generated frame %.2f ms (t = 1/2: %.2f ms) | every later generated frame %.2f ms", tA, tF, tS, tL);
+    log << line << "\n";
+    for (int n = 2; n <= 8; n += (n < 4 ? 1 : 4)) {
+      const double per = n == 2 ? tA + tS : tA + tF + (n - 2) * tL;
       std::snprintf(line, sizeof line, "            x%d: %.2f ms per source frame  ->  up to %.1f source fps (%.1f output fps)", n, per, 1000.0 / per, n * 1000.0 / per);
       log << line << "\n";
     }
     {
       // what this means for a game that shares the card (worst case: the game is limited by the card itself)
-      const double cost2 = tA + tS;
+      const double cost2 = tA + tS;   // x2: analysis + the first generated frame
       log << "  shared card (a game limited by the GPU itself; only meaningful on a real GPU):\n";
       const double games[3] = {30.0, 45.0, 60.0};
       for (double gf : games) {

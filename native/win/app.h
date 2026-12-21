@@ -25,6 +25,7 @@ struct Settings {
   bool profiles = false;        // remember / reuse the settings per game (profiles.ini)
   std::string mode = "window";  // window | fullscreen | overlay
   bool vsync = false, noCut = false, noExclude = false, stats = false, debug = false, warp = false;
+  float staticThr = 0.f;         // HUD detector tolerance in 0..255 units (0 = pixels must be exactly identical; 1..2 for HUDs that are dithered / re-encoded)
   bool noSharpWarp = false;      // generated frames sample the real frames with bilinear instead of the sharper clamped bicubic (escape hatch)
   bool synthetic = false;       // live mode on a generated moving test picture instead of the screen (checks engine + window without a game)
   int size = 0;                 // self-test only: 0 = all, else 360 / 720 / 1080
