@@ -34,7 +34,7 @@ void usage() {
       "  --mult 2..8                        output frames per captured frame (default 2)\n"
       "  --target-fps N                     show N frames per second instead (e.g. 90 from a 40 fps game; whole multiples use the lowest-delay schedule)\n"
       "  --flow PERCENT                     Flow Scale: motion is estimated at this % of the picture size (100, 50, 33, 25, 20). Default: automatic\n"
-      "  --perf                             Performance mode (about 40 % fewer GPU passes, slightly less exact at very fast motion)\n"
+      "  --perf                             Performance mode (about 20 % fewer GPU passes, slightly less exact at very fast motion)\n"
       "  --static-thr N                     HUD detector tolerance, 0..255 levels (default 0 = exactly identical pixels; try 1-2 if a dithered HUD ghosts)\n"
       "  --no-sharp-warp                    sample generated frames with bilinear instead of the sharper bicubic (slightly cheaper, softer)\n"
       "  --no-auto                          do not let the quality controller change Flow Scale / Performance mode while running\n"

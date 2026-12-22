@@ -16,6 +16,14 @@ Usage (from the repo root; needs numpy, scipy, opencv-python and the CPU tool bu
   python tools/ai_upscale.py train --tool /path/to/ae_cpu_test --header native/engine/ai_weights.h
   python tools/ai_upscale.py eval  --tool /path/to/ae_cpu_test
   python tools/ai_upscale.py check --tool /path/to/ae_cpu_test
+
+Training on YOUR footage (recommended; the synthetic scenes are only a stand-in):
+  python tools/ai_dataset.py clip.mp4 --out data/train          # writes data/train/hr/*.png (sharp frames of the game)
+  python tools/ai_upscale.py train --tool /path/to/ae_cpu_test --real-hr data/train/hr --header my_weights.h
+  python tools/ai_upscale.py eval  --tool /path/to/ae_cpu_test --header my_weights.h --real-hr data/eval/hr   # a different clip
+  # optional: --real-lr DIR with the SAME file names, pictures the game really rendered at the lower resolution
+  # (aligned with the sharp ones). Without it the low-res side is made by shrinking the sharp picture.
+  # copy my_weights.h over native/engine/ai_weights.h and rebuild to use it in the app.
 """
 import argparse, os, re, subprocess, sys, tempfile, time
 import numpy as np
@@ -197,6 +205,57 @@ def make_hard_pairs(tool, seeds, textures, ratio, aliased_every=0):
     return out
 
 
+def crop169(img):
+    """Centre-crop to the 16:9 shape of the training pictures."""
+    h, w = img.shape[:2]
+    if w * H > h * W:                                   # wider than 16:9
+        nw = int(round(h * W / H)); x0 = (w - nw) // 2; img = img[:, x0:x0 + nw]
+    elif w * H < h * W:
+        nh = int(round(w * H / W)); y0 = (h - nh) // 2; img = img[y0:y0 + nh]
+    return img
+
+
+def fit_hr(img):
+    """Any game picture -> W x H (centre-cropped to 16:9 first, area-filtered when shrunk)."""
+    img = crop169(img)
+    if img.shape[1] != W or img.shape[0] != H:
+        img = cv2.resize(img, (W, H), interpolation=cv2.INTER_AREA if img.shape[1] > W else cv2.INTER_CUBIC)
+    return np.ascontiguousarray(img)
+
+
+def list_real(hr_dir, limit, seed=0):
+    import glob
+    files = sorted(glob.glob(os.path.join(hr_dir, "*.png")) + glob.glob(os.path.join(hr_dir, "*.jpg")) + glob.glob(os.path.join(hr_dir, "*.bmp")))
+    if not files:
+        sys.exit("no .png / .jpg / .bmp pictures in " + hr_dir)
+    if limit and len(files) > limit:
+        files = [files[i] for i in sorted(np.random.RandomState(seed).permutation(len(files))[:limit])]
+    return files
+
+
+def make_real_pairs(tool, files, ratio, lr_dir=None, aliased_every=0):
+    """(sharp picture, app Lanczos upscale, small picture) from real game pictures. With lr_dir, a picture that has a same-named
+    file there (rendered by the game at the lower resolution, ratio within 3%) is used as the small side as it is."""
+    size = (int(round(W / ratio)), int(round(H / ratio)))
+    out, real_lr = [], 0
+    for n, f in enumerate(files):
+        raw = cv2.imread(f)
+        if raw is None:
+            continue
+        gt = fit_hr(raw)
+        small = None
+        if lr_dir:
+            q = os.path.join(lr_dir, os.path.basename(f))
+            lr = cv2.imread(q) if os.path.exists(q) else None
+            if lr is not None and abs(raw.shape[1] / lr.shape[1] / ratio - 1) < 0.03:
+                small = cv2.resize(crop169(lr), size, interpolation=cv2.INTER_AREA); real_lr += 1
+        if small is None:
+            alias = aliased_every and n % aliased_every == aliased_every - 1
+            small = cv2.resize(gt, size, interpolation=cv2.INTER_LINEAR if alias else cv2.INTER_AREA)
+        out.append((gt, tool.up(small, 3, 0), small))
+    return out, real_lr
+
+
 # ------------------------------------------------------------------------------------------ training
 def train_model(pairs, npx=90000, lam_rel=1e-3, seed=0):
     Ys = [luma(U[:, :, ::-1].astype(np.float32) / 255) for _, U, _ in pairs]
@@ -255,11 +314,15 @@ def clarity(img):
     return float(cv2.Laplacian(cv2.cvtColor(img, cv2.COLOR_BGR2GRAY), cv2.CV_32F).var())
 
 
-def evaluate(tool, models, label, seeds=(201, 202), frames=3, aliased_every=0, extra=None, hard=False):
+def evaluate(tool, models, label, seeds=(201, 202), frames=3, aliased_every=0, extra=None, hard=False, real=None):
+    """real = (list of picture files, lr_dir or None): evaluate on real game pictures instead of the synthetic scenes."""
     from aetherframe.synth import TEST_TEXTURES
     res = {}
     for ratio in RATIOS:
-        tp = make_hard_pairs(tool, range(5000, 5006), TEST_TEXTURES, ratio, aliased_every) if hard else make_pairs(tool, seeds, TEST_TEXTURES, frames, ratio, aliased_every)
+        if real:
+            tp, _ = make_real_pairs(tool, real[0], ratio, real[1], aliased_every)
+        else:
+            tp = make_hard_pairs(tool, range(5000, 5006), TEST_TEXTURES, ratio, aliased_every) if hard else make_pairs(tool, seeds, TEST_TEXTURES, frames, ratio, aliased_every)
         mi = int(np.argmin([abs(np.log(ratio / r)) for r in RATIOS]))
         mdl = (dequant(models[mi][0]), models[mi][1])
         for gt, U, small in tp:
@@ -286,13 +349,13 @@ def evaluate(tool, models, label, seeds=(201, 202), frames=3, aliased_every=0, e
 
 
 # ------------------------------------------------------------------------------------------ export
-def write_header(path, models):
+def write_header(path, models, source="synthetic scenes (aetherframe.synth)"):
     ms = len(models)
     with open(path, "w") as f:
         f.write("// ai_weights.h -- GENERATED by tools/ai_upscale.py train. Do not edit by hand.\n"
                 "// Learned 9x9 filters of the \"AI (learned)\" upscale mode: %d scale ratios x %d buckets x %d taps (int16, /%d).\n"
-                "// Trained on synthetic scenes (aetherframe.synth) as the residual between the app's Lanczos upscale and the true picture.\n"
-                "#pragma once\nnamespace ae {\nnamespace aiw {\n" % (ms, NB, TAPS, int(WSCALE)))
+                "// Trained on %s as the residual between the app's Lanczos upscale and the true picture.\n"
+                "#pragma once\nnamespace ae {\nnamespace aiw {\n" % (ms, NB, TAPS, int(WSCALE), source))
         f.write("constexpr int kModels = %d, kBuckets = %d, kTaps = %d;\n" % (ms, NB, TAPS))
         f.write("constexpr float kWeightScale = %.1ff;\n" % WSCALE)
         f.write("constexpr float kRatios[kModels] = {%s};\n" % ", ".join("%.2ff" % r for r in RATIOS))
@@ -348,6 +411,10 @@ def main():
     ap.add_argument("--seeds", type=int, default=14)
     ap.add_argument("--frames", type=int, default=2)
     ap.add_argument("--hard", type=int, default=24, help="number of hard-edge / UI-like training pictures per ratio")
+    ap.add_argument("--real-hr", help="folder of sharp pictures of your game (tools/ai_dataset.py writes it as <out>/hr)")
+    ap.add_argument("--real-lr", help="optional folder of same-named pictures the game rendered at the lower resolution")
+    ap.add_argument("--real-max", type=int, default=60, help="at most this many real pictures per ratio")
+    ap.add_argument("--no-synth", action="store_true", help="train on the real pictures only (needs at least ~30)")
     a = ap.parse_args()
     if a.cmd == "gauss":
         print("{ " + ", ".join("%.9gf" % v for v in GK) + " }")
@@ -356,19 +423,36 @@ def main():
     from aetherframe.synth import TRAIN_TEXTURES
     if a.cmd == "train":
         t0 = time.time(); models = []
+        real_files = list_real(a.real_hr, a.real_max) if a.real_hr else []
+        if a.no_synth and not real_files:
+            sys.exit("--no-synth needs --real-hr")
         for ratio in RATIOS:
-            pr = make_pairs(tool, range(1, a.seeds + 1), TRAIN_TEXTURES, a.frames, ratio, aliased_every=3)
-            pr += make_hard_pairs(tool, range(1000, 1000 + a.hard), TRAIN_TEXTURES, ratio, aliased_every=3)
+            pr = []
+            if not a.no_synth:
+                pr += make_pairs(tool, range(1, a.seeds + 1), TRAIN_TEXTURES, a.frames, ratio, aliased_every=3)
+                pr += make_hard_pairs(tool, range(1000, 1000 + a.hard), TRAIN_TEXTURES, ratio, aliased_every=3)
+            nreal = 0
+            if real_files:
+                rp, nlr = make_real_pairs(tool, real_files, ratio, a.real_lr, aliased_every=3)
+                pr += rp; nreal = len(rp)
+                print("  ratio %.2f: %d real pictures (%d with a real low-resolution partner)" % (ratio, nreal, nlr), flush=True)
             m = train_model(pr)
             models.append(m)
             print("trained ratio %.2f on %d pictures (%d/%d buckets used)  %.0fs" % (ratio, len(pr), int((m[2] > 300).sum()), NB, time.time() - t0), flush=True)
-        write_header(a.header, models)
+        src = "synthetic scenes (aetherframe.synth)" if not real_files else ("%d real game pictures" % len(real_files) + ("" if a.no_synth else " plus synthetic scenes"))
+        write_header(a.header, models, src)
         print("wrote", a.header)
+        if real_files:
+            print("Held-out check on real pictures needs OTHER clips: run  eval --real-hr <folder of a different clip's hr pictures>")
         evaluate(tool, models, "held-out scenes, area-filtered shrink", extra={"AI, no halo limiter": {"over": -1}, "AI, gain 0.7": {"gain": 0.7}})
         evaluate(tool, models, "held-out scenes, aliased (unfiltered) shrink", aliased_every=1)
         evaluate(tool, models, "held-out HARD-EDGE / UI-like pictures (text, lines, polygons)", hard=True)
     elif a.cmd == "check":
         sys.exit(1 if check(tool, a.header) else 0)
+    elif a.cmd == "eval" and a.real_hr:
+        real = (list_real(a.real_hr, a.real_max, seed=1), a.real_lr)
+        evaluate(tool, read_header(a.header), "REAL pictures from " + a.real_hr + ", area-filtered shrink", real=real)
+        evaluate(tool, read_header(a.header), "REAL pictures, aliased (unfiltered) shrink", aliased_every=1, real=real)
     elif a.cmd == "eval":
         evaluate(tool, read_header(a.header), "held-out scenes, area-filtered shrink")
         evaluate(tool, read_header(a.header), "held-out scenes, aliased (unfiltered) shrink", aliased_every=1)
