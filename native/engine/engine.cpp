@@ -37,6 +37,7 @@ Engine::Engine(Backend& be, const Config& cfg) : be_(be), cfg_(cfg) {
   staticMask_ = tex(cfg_.W, cfg_.H);
   staticTmp_ = tex(cfg_.W, cfg_.H);
   staticAux_ = tex(cfg_.W, cfg_.H);
+  for (int k = 0; k < 2; k++) staticHist_[k] = tex(cfg_.W, cfg_.H, Fmt::RGBA8);
 
   // --- synthesis scratch (flow resolution)
   wt_ = tex(fw_, fh_);
@@ -150,17 +151,32 @@ void Engine::lkStep(Level& L, const Img& A, const Img& B, const Img& flowIn, con
   go(K::median3, b, p);
 }
 
+// pixel-identical flags of this pair (staticAux_) and of the previous one (staticHist_), then the history moves on
+void Engine::staticDiff(const Img& f0, const Img& f1) {
+  Bind b;
+  Params p = dims(staticMask_);
+  p.f[0] = cfg_.staticThr;
+  p.f[1] = histValid_ ? 1.f : 0.f;
+  b.t[0] = f0.id; b.t[1] = f1.id; b.t[2] = staticHist_[histCur_].id;
+  b.u[0] = staticAux_.id; b.u[1] = staticHist_[1 - histCur_].id;
+  go(K::static_diff, b, p);
+  histCur_ = 1 - histCur_;
+  histValid_ = true;
+}
+
+void Engine::primeStatic(const Img& f0, const Img& f1) {
+  be_.beginStage("static");
+  staticDiff(f0, f1);
+  be_.endStage();
+}
+
 void Engine::analyze(const Img& f0, const Img& f1) {
   const int n = (int)lv_.size();
   refValid_ = false;                                   // a new source pair: the cached flow projection is stale
   // ---- static (HUD) mask at full resolution -------------------------------------------------------------
   be_.beginStage("static");
   {
-    Bind b;
-    Params p = dims(staticMask_);
-    p.f[0] = cfg_.staticThr;
-    b.t[0] = f0.id; b.t[1] = f1.id; b.u[0] = staticAux_.id;
-    go(K::static_diff, b, p);
+    staticDiff(f0, f1);
     if (cfg_.staticDilate > 0) {
       for (int pass = 0; pass < 2; pass++) {              // square max filter (h then v), then keep the rim pixels that changed only moderately
         Bind c;
@@ -370,7 +386,7 @@ void Engine::synthesize(const Img& f0, const Img& f1, float t) {
     Bind b;
     Params p = dims(out_);
     p.dim2[0] = fw_; p.dim2[1] = fh_;
-    p.f[0] = t; p.f[1] = cfg_.occlSigma; p.f[2] = cfg_.edgeMargin * (float)out_.w / (float)fw_;
+    p.f[0] = t; p.f[1] = cfg_.occlSigma; p.f[2] = cfg_.edgeMargin * (float)out_.w / (float)fw_; p.f[3] = cfg_.staticReject;
     p.i[0] = cfg_.sharpWarp ? 1 : 0;
     b.t[0] = f0.id; b.t[1] = f1.id; b.t[2] = curFt_->id; b.t[3] = curCues_->id; b.t[4] = staticMask_.id;
     b.b[2] = cutBuf_; b.u[0] = out_.id;

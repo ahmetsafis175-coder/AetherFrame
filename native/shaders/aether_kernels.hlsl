@@ -421,30 +421,36 @@ void k_proj_advect(int2 p) {
 AE_KERNEL(proj_advect)
 
 // ------------------------------------------------------------------------------------------------ 5. static HUD mask, scene cut
-// static_diff: T0, T1 = the two BGRA8 frames -> U0 = (1 where both are (nearly) pixel identical, change in 0..255 units, 0, 0). gF.x = threshold in 0..255 units
+// static_diff: T0, T1 = the two BGRA8 frames, T2 = the "identical" flags of the previous source pair (what this kernel wrote to U1 last time).
+// U0 = (1 where both are (nearly) pixel identical, change in 0..255 units, 0, 1 where that was also true in the previous pair), U1 = (identical, 0, 0, 0) for the next pair.
+// gF.x = threshold in 0..255 units, gF.y = 1 when T2 really holds the previous pair (0 after a start, a cut in capture or a size change).
 void k_static_diff(int2 p) {
   float4 a = T0.Load(int3(p.x, p.y, 0)), b = T1.Load(int3(p.x, p.y, 0));
   float d = max(abs(a.x - b.x), max(abs(a.y - b.y), abs(a.z - b.z))) * 255.0;
-  U0[p] = float4(d <= gF.x + 0.01 ? 1.0 : 0.0, d, 0.0, 0.0);
+  float same = d <= gF.x + 0.01 ? 1.0 : 0.0;
+  float before = gF.y > 0.5 ? T2.Load(int3(p.x, p.y, 0)).x : 0.0;
+  U0[p] = float4(same, d, 0.0, same * (before > 0.5 ? 1.0 : 0.0));
+  U1[p] = float4(same, 0.0, 0.0, 0.0);
 }
 AE_KERNEL(static_diff)
 
-// static_dilate: T0 = (static, change, count) -> U0 = (static, own change, count of static pixels along the line of 2*gI.z+1 pixels in direction (gI.x, gI.y), 0).
-// Two passes (h then v; the second one sums the first one's counts) give the number of static pixels in a (2r+1)^2 window.
+// static_dilate: T0 = (static, change, count, persistent) -> U0 = (static, own change, count of persistent pixels along the line of 2*gI.z+1 pixels in direction (gI.x, gI.y), persistent).
+// Two passes (h then v; the second one sums the first one's counts) give the number of persistent pixels (pixel identical in this pair AND the previous one: a HUD, not
+// a coincidence in moving content) in a (2r+1)^2 window.
 void k_static_dilate(int2 p) {
   float m = 0.0;
   for (int k = -gI.z; k <= gI.z; k++) {
     float4 c = ldc(T0, gDim, p.x + k * gI.x, p.y + k * gI.y);
-    m += gI.w != 0 ? c.z : c.x;                 // first pass counts the static lane, second pass adds up those counts
+    m += gI.w != 0 ? c.z : c.w;                 // first pass counts the persistent lane, second pass adds up those counts
   }
   float4 o = T0.Load(int3(p.x, p.y, 0));
-  U0[p] = float4(o.x, o.y, m, 0.0);
+  U0[p] = float4(o.x, o.y, m, o.w);
 }
 AE_KERNEL(static_dilate)
 
-// static_gate: T0 = original (static, change), T1 = window counts -> U0.x = 1 for the pixels that are static, plus the ones that sit in a dense cluster of
-// static pixels (>= gF.y of the window: the soft rim of a glyph / icon, anti-aliased over a moving background so not pixel identical) and changed
-// only moderately (<= gF.x, 0..255 units). Isolated identical pixels in moving content do not form a cluster and are left alone.
+// static_gate: T0 = original (static, change), T1 = window counts -> U0.x = 1 for the pixels that are static, plus the ones that sit next to persistent static
+// pixels (>= gF.y of the window: the soft rim of a glyph / icon, anti-aliased over a moving background so not pixel identical) and changed
+// only moderately (<= gF.x, 0..255 units). Identical pixels that were not identical in the previous pair too (coincidences in moving content) do not count.
 void k_static_gate(int2 p) {
   float4 o = T0.Load(int3(p.x, p.y, 0)), d = T1.Load(int3(p.x, p.y, 0));
   float m = (o.x > 0.5 || (d.z >= gF.y && o.y <= gF.x)) ? 1.0 : 0.0;
@@ -473,7 +479,7 @@ AE_KERNEL(cut_final)
 
 // ------------------------------------------------------------------------------------------------ 6. synthesis at full resolution
 // synth: T0 = frame A, T1 = frame B (BGRA8), T2 = projected flows (flow-res), T3 = occlusion cues (flow-res), T4 = static mask.
-// U0 = output (RGBA8). gDim = output size, gDim2 = flow-res size, gF = (t, occl_sigma, edge margin in px), gI.x = 1: sample the two source frames with the clamped bicubic (sharper), 0: bilinear
+// U0 = output (RGBA8). gDim = output size, gDim2 = flow-res size, gF = (t, occl_sigma, edge margin in px, HUD sample rejection 0..1), gI.x = 1: sample the two source frames with the clamped bicubic (sharper), 0: bilinear
 void k_synth(int2 p) {
   float4 src = T0.Load(int3(p.x, p.y, 0));
   if (B2[0] != 0) { U0[p] = float4(src.x, src.y, src.z, 1.0); return; }     // scene cut: do not ghost, show the real frame
@@ -489,6 +495,10 @@ void k_synth(int2 p) {
   float s2 = gF.y * gF.y;
   float wa = (1.0 - t) * exp(-(cc.x * cc.x) / s2) * inb(q0, gDim, gF.z);     // a sample outside the real frame is no information: use the other frame
   float wb = t * exp(-(cc.y * cc.y) / s2) * inb(q1, gDim, gF.z);
+  if (gF.w > 0.0) {                                                         // a sample that lands inside the HUD mask is a HUD pixel dragged along by the background flow (a ghost copy): use the other frame
+    wa *= 1.0 - gF.w * T4.Load(int3(clamp((int)floor(q0.x + 0.5), 0, gDim.x - 1), clamp((int)floor(q0.y + 0.5), 0, gDim.y - 1), 0)).x;
+    wb *= 1.0 - gF.w * T4.Load(int3(clamp((int)floor(q1.x + 0.5), 0, gDim.x - 1), clamp((int)floor(q1.y + 0.5), 0, gDim.y - 1), 0)).x;
+  }
   float a = (wa + 1.0e-4 * (1.0 - t)) / (wa + wb + 1.0e-4);
   float sm = T4.Load(int3(p.x, p.y, 0)).x;
   float r = a * i0.x + (1.0 - a) * i1.x, g = a * i0.y + (1.0 - a) * i1.y, b = a * i0.z + (1.0 - a) * i1.z;

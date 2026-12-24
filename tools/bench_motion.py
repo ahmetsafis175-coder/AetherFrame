@@ -333,8 +333,10 @@ def read_flow(path):
         return np.frombuffer(f.read(), np.float32).reshape(h, w, c)
 
 
-def run_tool(tool, f0, f1, t, factor, out, extra, flows=None):
+def run_tool(tool, f0, f1, t, factor, out, extra, flows=None, prev=None):
     cmd = [tool, "--f0", f0, "--f1", f1, "--t", f"{t:.6f}", "--factor", str(factor), "--out", out, "--no-cut"] + extra
+    if prev:
+        cmd += ["--prev", prev]
     if flows:
         cmd += ["--flows", flows]
     r = subprocess.run(cmd, capture_output=True, text=True)
@@ -358,6 +360,7 @@ def main():
     ap.add_argument("--tool", required=True)
     ap.add_argument("--scenes", default="")
     ap.add_argument("--factor", type=int, default=2)
+    ap.add_argument("--prev", action="store_true", help="also give the engine the source frame before f0 (rendered at t=-1), as in the live loop: the HUD mask needs the previous pair")
     ap.add_argument("--extra", default="", help="extra arguments for ae_cpu_test, e.g. '--no-sharp-warp'")
     ap.add_argument("--json", default="")
     ap.add_argument("--keep", default="", help="directory to keep the rendered pictures in")
@@ -377,11 +380,15 @@ def main():
         f0, f1 = f"{tmp}/{n}_0.ppm", f"{tmp}/{n}_1.ppm"
         cv2.imwrite(f0, s.render(0.0))
         cv2.imwrite(f1, s.render(1.0))
+        fp = None
+        if a.prev:
+            fp = f"{tmp}/{n}_m1.ppm"
+            cv2.imwrite(fp, s.render(-1.0))
         for t in ([float(x) for x in a.ts.split(',')] if a.ts and not isinstance(s, Game) else s.ts):
             gt = s.render(t)
             out = f"{tmp}/{n}_t{t:.2f}.ppm"
             flows = f"{tmp}/{n}_fl" if s.true_flow else None
-            txt = run_tool(a.tool, f0, f1, t, a.factor, out, extra, flows)
+            txt = run_tool(a.tool, f0, f1, t, a.factor, out, extra, flows, fp)
             stg, disp = parse_cost(txt)
             got = cv2.imread(out)
             roi = s.roi(t)

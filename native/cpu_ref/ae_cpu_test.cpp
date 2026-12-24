@@ -1,6 +1,6 @@
 // ae_cpu_test: runs the AETHERFRAME native engine on the CPU (same HLSL kernels, via the shim) for a pair of PPM files.
 //   ae_cpu_test --unit
-//   ae_cpu_test --f0 a.ppm --f1 b.ppm [--t 0.5] [--factor 2] --out mid.ppm [--flows prefix] [--no-cut] [--repeat N]
+//   ae_cpu_test --f0 a.ppm --f1 b.ppm [--prev before_a.ppm] [--t 0.5] [--factor 2] --out mid.ppm [--flows prefix] [--no-cut] [--repeat N]
 //   ae_cpu_test --upscale in.ppm --to WxH [--mode 0..4] [--sharpen 0..100] --out big.ppm
 //       runs the app's real Upscaler on one picture. mode: 0 nearest, 1 bilinear, 2 bicubic (Catmull-Rom), 3 Lanczos, 4 AI (learned).
 //       sharpen uses the same 0..100 scale as the app (Light 15, Medium 30, Strong 50, Very strong 80).
@@ -50,7 +50,7 @@ static void dumpFlow(ae::Backend& be, const ae::Img& im, const std::string& path
 }
 
 int main(int argc, char** argv) {
-  std::string f0p, f1p, outp, flows, upIn;
+  std::string f0p, f1p, outp, flows, upIn, prevp;
   int toW = 0, toH = 0, upMode = 3, upSharp = 0;
   float t = 0.5f;
   int factor = 2, repeat = 1, size = 360;
@@ -64,6 +64,7 @@ int main(int argc, char** argv) {
     else if (a == "--selftest") selftest = true;
     else if (a == "--f0") f0p = next();
     else if (a == "--f1") f1p = next();
+    else if (a == "--prev") prevp = next();          // the source frame BEFORE --f0: the previous pair (prev, f0) feeds the static (HUD) history, as in the live loop
     else if (a == "--out") outp = next();
     else if (a == "--t") t = (float)std::atof(next().c_str());
     else if (a == "--factor") factor = std::atoi(next().c_str());
@@ -147,6 +148,7 @@ int main(int argc, char** argv) {
       else if (k == "staticDilate") cfg.staticDilate = (int)v;
       else if (k == "staticCluster") cfg.staticCluster = (float)v;
       else if (k == "staticRimMax") cfg.staticRimMax = (float)v;
+      else if (k == "staticReject") cfg.staticReject = (float)v;
       else if (k == "lkWindow") cfg.lkWindow = (int)v;
       else if (k == "candMask") cfg.candMask = (int)v;
       else if (k == "candD1") cfg.candD1 = (int)v;
@@ -166,6 +168,14 @@ int main(int argc, char** argv) {
     };
     up(a, i0);
     up(b, i1);
+    if (!prevp.empty()) {
+      int wp, hp;
+      std::vector<unsigned char> pv;
+      if (!readPPM(prevp, wp, hp, pv) || wp != w0 || hp != h0) { std::fprintf(stderr, "bad --prev\n"); return 2; }
+      ae::Img ip = eng.newInput();
+      up(pv, ip);
+      eng.primeStatic(ip, i0);
+    }
     if (multi >= 2) {
       // cost of one source pair at xN: analysis once, then every generated frame. Dispatches and texel traffic are exact and hardware
       // independent; milliseconds are single-thread CPU time of the same kernels (only the ratios mean something).

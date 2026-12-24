@@ -651,7 +651,7 @@ int runLiveImpl(const Settings& sIn, const std::atomic<bool>& stop, const Logger
       const bool gap = dt <= 0.0 || dt >= 0.25;     // first frame, or the picture stood still for a while: nothing to interpolate
       est.add(tSrc);
       clk.onSource(tSrc);
-      if (gap) { pairReady = false; nextTick = 0; }
+      if (gap) { pairReady = false; nextTick = 0; if (pl.eng) pl.eng->resetStaticHistory(); }   // no predecessor pair for the HUD mask
 
       if (!havePrev || kind == Schedule::Off || gap) {
         showReal(pl.slot[cur]);

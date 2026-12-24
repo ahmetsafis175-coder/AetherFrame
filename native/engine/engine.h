@@ -29,8 +29,9 @@ struct Config {
   float edgeMargin = 3.f;                                   // flow px: a match / sample closer than this to the frame edge counts less (0 outside); 0 = off
   float staticThr = 0.f;                                    // 0..255 units: pixels that changed by at most this are "HUD" (0 = exactly identical; a larger value also catches dithered / noisy HUDs but starts to freeze moving content)
   int staticDilate = 3;                                     // px: the static (HUD) mask grows by this much around pixel-identical ones, so soft glyph / icon edges stay part of the HUD (0 = off)
-  float staticCluster = 8.f;                                // ... when at least this many pixels of the (2*dilate+1)^2 window are static (a dense cluster, not a few accidental ones)
+  float staticCluster = 2.f;                                // ... when at least this many pixels of the (2*dilate+1)^2 window are persistently static (identical in this source pair AND the previous one; thin HUD text has only a few, a coincidence in moving content never lasts two pairs)
   float staticRimMax = 40.f;                                // ... but only over pixels that changed by at most this (0..255 units)
+  float staticReject = 1.f;                                 // 1 = a generated pixel never samples a real-frame pixel that lies inside the HUD mask (it takes the other frame instead): no ghost copies of thin HUD text pushed around by the background motion; 0 = off
   float cutThr = 0.18f;                                     // mean abs luminance change that counts as a scene cut
   float validThr = 1e-4f * 0.049787068f;                    // splat-denominator threshold (= 1e-4 * exp(-3))
   int ppLevels = 6;                                         // push-pull pyramid depth
@@ -39,7 +40,7 @@ struct Config {
 };
 
 // Performance mode: one Lucas-Kanade iteration less on the coarser levels (itersCoarse 3 -> 2). Measured with the CPU reference on the
-// synthetic motion benchmark (tools/bench_motion.py): about 20 % fewer GPU dispatches (323 -> 257 per source pair), about 0.1 dB less
+// synthetic motion benchmark (tools/bench_motion.py): about 20 % fewer GPU dispatches (328 -> 262 per source pair), about 0.1 dB less
 // on average. Returns the config unchanged when off.
 inline Config withPerformanceMode(Config c, bool on) {
   if (on) { c.itersFine = 1; c.itersCoarse = 2; }
@@ -90,6 +91,8 @@ class Engine {
 
   const Img& blit(const Img& frame);                  // real (captured) frame -> RGBA8 texture for the presenter
   void analyze(const Img& f0, const Img& f1);
+  void primeStatic(const Img& f0, const Img& f1);     // only the static (HUD) history step of analyze(): tells the engine that (f0, f1) was the previous source pair (tests / tools)
+  void resetStaticHistory() { histValid_ = false; }   // the next pair has no predecessor (capture gap, display change)
   void synthesize(const Img& f0, const Img& f1, float t);
   void buildProjection(float t);                      // splat + push-pull + occlusion cues for time t into ft_ / cues_ (part of synthesize())
 
@@ -113,6 +116,10 @@ class Engine {
   std::vector<Level> lv_;
   Img f01_, f10_;
   Img staticMask_, staticTmp_, staticAux_;
+  Img staticHist_[2];                                // RGBA8 W x H: which pixels were identical in the previous source pair (ping-pong)
+  int histCur_ = 0;
+  bool histValid_ = false;
+  void staticDiff(const Img& f0, const Img& f1);
   Buf cutBuf_ = kNone;
   Img thumb_[2];
   int thumbFactor_ = 1;
