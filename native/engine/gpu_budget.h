@@ -134,6 +134,7 @@ inline FitResult fitToBudget(PipelineShape s, unsigned long long budgetMB) {
     while (r.needMB > budgetMB && flowFactorAllowed(s.engine, s.engine.flowFactor + 1)) { s.engine.flowFactor++; r.needMB = need(); }
     if (s.engine.flowFactor != before) note("Flow Scale lowered to " + std::to_string(percentFromFlowFactor(s.engine.flowFactor)) + "%");
   }
+  if (r.needMB > budgetMB && s.engine.motionBlur > 0.f) { s.engine.motionBlur = 0.f; note("motion blur switched off"); }
   if (r.needMB > budgetMB && s.sharpen > 0.f) { s.sharpen = 0.f; note("sharpening switched off"); }
   r.fits = r.needMB <= budgetMB;
   r.shape = s;

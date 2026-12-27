@@ -20,7 +20,8 @@
 namespace {
 
 enum { ID_MODE = 101, ID_GEN, ID_FLOW, ID_UPS, ID_SHARP, ID_GPU, ID_MON, ID_PERF, ID_CAPWIN, ID_PROFILE, ID_OSD, ID_VSYNC, ID_START, ID_STOP, ID_TEST, ID_TESTDISP,
-       ID_OPENLOG, ID_LANG, ID_LOG, ID_TITLE, ID_SUB, ID_HINT, ID_DELAY, ID_LBL_MODE, ID_LBL_GEN, ID_LBL_FLOW, ID_LBL_UPS, ID_LBL_SHARP, ID_LBL_GPU, ID_LBL_MON };
+       ID_OPENLOG, ID_LANG, ID_LOG, ID_TITLE, ID_SUB, ID_HINT, ID_DELAY, ID_LBL_MODE, ID_LBL_GEN, ID_LBL_FLOW, ID_LBL_UPS, ID_LBL_SHARP, ID_LBL_GPU, ID_LBL_MON,
+       ID_BLUR, ID_PRESET, ID_LBL_BLUR, ID_LBL_PRESET };
 const UINT WM_APP_LOG = WM_APP + 1, WM_APP_DONE = WM_APP + 2;
 
 // generation choices: 0..5 = fixed multipliers, 6..12 = target frame rates
@@ -28,11 +29,13 @@ const int kMults[6] = {2, 3, 4, 5, 6, 8};
 const int kTargets[7] = {60, 72, 90, 120, 144, 165, 240};
 const int kFlows[6] = {0, 100, 50, 33, 25, 20};       // 0 = automatic
 const int kSharps[5] = {0, 15, 30, 50, 80};
+const int kBlurs[4] = {0, 25, 50, 100};
 const int kHotkeyScale = 1;                                   // Ctrl+Alt+F7: start / stop scaling the game that is in front, with no countdown
 
 struct Text {
   const wchar_t *sub, *mode, *modes[3], *gen, *gens[13], *flow, *flows[6], *ups, *upss[6], *sharp, *sharps[5], *gpu, *mon, *perf, *capwin, *profile, *osd, *vsync, *start,
-      *stop, *testGpu, *testDisp, *openLog, *lang, *hint, *started, *testing, *testingDisp, *idle, *delayFixed, *delayTarget, *needWindow, *gpuAuto;
+      *stop, *testGpu, *testDisp, *openLog, *lang, *hint, *started, *testing, *testingDisp, *idle, *delayFixed, *delayTarget, *needWindow, *gpuAuto,
+      *blur, *blurs[4], *preset, *presets[4];
 };
 const Text kAr = {
     L"مضاعفة إطارات الألعاب — برنامج مستقل",
@@ -50,7 +53,8 @@ const Text kAr = {
     L"التأخير الإضافي المتوقع: نحو %d/%d من زمن إطار اللعبة (%d ms عند 30 إطار/ث، %d ms عند 60). التأخير الصفري مستحيل: لا يمكن رسم إطار بين إطارين قبل وصول الثاني.",
     L"التأخير الإضافي المتوقع: نحو إطار واحد من اللعبة (25 ms عند 40 إطار/ث). إذا كان الهدف من مضاعفات سرعة اللعبة يُستخدم الجدول الأقل تأخيراً تلقائياً.",
     L"رفع الدقة يحتاج التقاط نافذة اللعبة؛ تم تفعيل ذلك.",
-    L"تلقائي (أقوى كرت — موصى به)"};
+    L"تلقائي (أقوى كرت — موصى به)",
+    L"ضبابية الحركة", {L"بدون", L"خفيفة", L"متوسطة", L"قوية"}, L"وضع سريع", {L"مخصص", L"أداء", L"متوازن", L"جودة"}};
 const Text kEn = {
     L"Game frame generation — standalone",
     L"Display mode", {L"Window", L"Borderless full screen", L"Overlay on top of the game"},
@@ -68,7 +72,8 @@ const Text kEn = {
     L"Expected extra delay: about %d/%d of one game frame (%d ms at 30 fps, %d ms at 60 fps). Zero delay is impossible: a frame between two real frames can only be drawn once the second one exists.",
     L"Expected extra delay: about one game frame (25 ms at 40 fps). If the target is a whole multiple of the game's frame rate the lower-delay fixed schedule is used automatically.",
     L"Upscaling needs the game window to be captured; that option was switched on.",
-    L"Automatic (strongest card, recommended)"};
+    L"Automatic (strongest card, recommended)",
+    L"Motion blur", {L"Off", L"Light", L"Medium", L"Strong"}, L"Preset", {L"Custom", L"Performance", L"Balanced", L"Quality"}};
 
 struct App {
   HWND wnd = nullptr;
@@ -154,7 +159,7 @@ void updateDelayInfo() {
 
 void applyLanguage() {
   const Text& t = T();
-  const int m = selOf(ID_MODE), x = selOf(ID_GEN), f = selOf(ID_FLOW), u = selOf(ID_UPS), sh = selOf(ID_SHARP);
+  const int m = selOf(ID_MODE), x = selOf(ID_GEN), f = selOf(ID_FLOW), u = selOf(ID_UPS), sh = selOf(ID_SHARP), bl = selOf(ID_BLUR), pr = selOf(ID_PRESET);
   SetWindowTextW(C(ID_SUB), t.sub);
   SetWindowTextW(C(ID_LBL_MODE), t.mode);
   SetWindowTextW(C(ID_LBL_GEN), t.gen);
@@ -163,6 +168,8 @@ void applyLanguage() {
   SetWindowTextW(C(ID_LBL_SHARP), t.sharp);
   SetWindowTextW(C(ID_LBL_GPU), t.gpu);
   SetWindowTextW(C(ID_LBL_MON), t.mon);
+  SetWindowTextW(C(ID_LBL_BLUR), t.blur);
+  SetWindowTextW(C(ID_LBL_PRESET), t.preset);
   SetWindowTextW(C(ID_PERF), t.perf);
   SetWindowTextW(C(ID_CAPWIN), t.capwin);
   SetWindowTextW(C(ID_PROFILE), t.profile);
@@ -180,6 +187,8 @@ void applyLanguage() {
   fillCombo(ID_FLOW, t.flows, 6, f);
   fillCombo(ID_UPS, t.upss, 6, u);
   fillCombo(ID_SHARP, t.sharps, 5, sh);
+  fillCombo(ID_BLUR, t.blurs, 4, bl);
+  fillCombo(ID_PRESET, t.presets, 4, pr);
   {
     HWND gc = C(ID_GPU);
     const int keep = selOf(ID_GPU);
@@ -195,6 +204,14 @@ void applyLanguage() {
 bool checked(int id) { return SendMessageW(C(id), BM_GETCHECK, 0, 0) == BST_CHECKED; }
 void setChecked(int id, bool v) { SendMessageW(C(id), BM_SETCHECK, v ? BST_CHECKED : BST_UNCHECKED, 0); }
 
+// A preset is only a shortcut for Flow Scale + Performance mode (the two settings that trade speed for motion detail).
+void applyPreset() {
+  const int p = selOf(ID_PRESET);
+  if (p == 0) return;
+  setSel(ID_FLOW, p == 1 ? 4 : (p == 3 ? 2 : 0));      // 25 % | automatic | 50 %
+  setChecked(ID_PERF, p == 1);
+}
+
 void saveSettings() {
   putInt(L"lang", g.ar ? 0 : 1);
   putInt(L"mode", selOf(ID_MODE));
@@ -202,6 +219,8 @@ void saveSettings() {
   putInt(L"flow", selOf(ID_FLOW));
   putInt(L"upscale", selOf(ID_UPS));
   putInt(L"sharpen", selOf(ID_SHARP));
+  putInt(L"blur", selOf(ID_BLUR));
+  putInt(L"preset", selOf(ID_PRESET));
   putInt(L"gpu", selOf(ID_GPU));
   putInt(L"monitor", selOf(ID_MON));
   putInt(L"perf", checked(ID_PERF) ? 1 : 0);
@@ -217,6 +236,8 @@ void loadSettings() {
   setSel(ID_FLOW, getInt(L"flow", 0));
   setSel(ID_UPS, getInt(L"upscale", 0));
   setSel(ID_SHARP, getInt(L"sharpen", 0));
+  setSel(ID_BLUR, getInt(L"blur", 0));
+  setSel(ID_PRESET, getInt(L"preset", 0));
   setSel(ID_GPU, getInt(L"gpu", 0));                  // 0 = Automatic
   fillMonitors();
   setSel(ID_MON, getInt(L"monitor", 0));
@@ -251,7 +272,7 @@ void setBusy(bool b) {
   EnableWindow(C(ID_TEST), !b);
   EnableWindow(C(ID_TESTDISP), !b);
   EnableWindow(C(ID_STOP), b);
-  for (int id : {ID_MODE, ID_GEN, ID_FLOW, ID_UPS, ID_SHARP, ID_GPU, ID_MON, ID_PERF, ID_CAPWIN, ID_PROFILE, ID_OSD, ID_VSYNC}) EnableWindow(C(id), !b);
+  for (int id : {ID_MODE, ID_PRESET, ID_BLUR, ID_GEN, ID_FLOW, ID_UPS, ID_SHARP, ID_GPU, ID_MON, ID_PERF, ID_CAPWIN, ID_PROFILE, ID_OSD, ID_VSYNC}) EnableWindow(C(id), !b);
 }
 
 ae::Settings collect() {
@@ -266,6 +287,7 @@ ae::Settings collect() {
   s.perf = checked(ID_PERF);
   s.upscale = selOf(ID_UPS);
   s.sharpen = kSharps[selOf(ID_SHARP) < 5 ? selOf(ID_SHARP) : 0];
+  s.motionBlur = kBlurs[selOf(ID_BLUR) < 4 ? selOf(ID_BLUR) : 0];
   s.captureWindow = checked(ID_CAPWIN);
   s.profiles = checked(ID_PROFILE);
   s.osd = checked(ID_OSD);
@@ -358,9 +380,9 @@ LRESULT CALLBACK proc(HWND h, UINT m, WPARAM w, LPARAM l) {
       make(L"STATIC", L"", 0, 20, 48, 560, 22, ID_SUB);
       make(L"BUTTON", L"", BS_PUSHBUTTON, 620, 14, 80, 28, ID_LANG);
       const int y0 = 84, dy = 32, lx = 20, cx = 165, cw = 215, rx = 405, rw = 295;
-      struct Row { int lbl, ctl; } rows[7] = {{ID_LBL_MODE, ID_MODE}, {ID_LBL_GEN, ID_GEN}, {ID_LBL_FLOW, ID_FLOW}, {ID_LBL_UPS, ID_UPS},
-                                              {ID_LBL_SHARP, ID_SHARP}, {ID_LBL_GPU, ID_GPU}, {ID_LBL_MON, ID_MON}};
-      for (int i = 0; i < 7; i++) {
+      struct Row { int lbl, ctl; } rows[9] = {{ID_LBL_MODE, ID_MODE}, {ID_LBL_PRESET, ID_PRESET}, {ID_LBL_GEN, ID_GEN}, {ID_LBL_FLOW, ID_FLOW}, {ID_LBL_UPS, ID_UPS},
+                                              {ID_LBL_SHARP, ID_SHARP}, {ID_LBL_BLUR, ID_BLUR}, {ID_LBL_GPU, ID_GPU}, {ID_LBL_MON, ID_MON}};
+      for (int i = 0; i < 9; i++) {
         make(L"STATIC", L"", 0, lx, y0 + i * dy + 4, 140, 22, rows[i].lbl);
         make(L"COMBOBOX", L"", CBS_DROPDOWNLIST | WS_VSCROLL | WS_TABSTOP, cx, y0 + i * dy, cw, 240, rows[i].ctl);
       }
@@ -370,7 +392,7 @@ LRESULT CALLBACK proc(HWND h, UINT m, WPARAM w, LPARAM l) {
       make(L"BUTTON", L"", BS_AUTOCHECKBOX | WS_TABSTOP, rx, y0 + 3 * dy + 12, rw, 24, ID_OSD);
       make(L"BUTTON", L"", BS_AUTOCHECKBOX | WS_TABSTOP, rx, y0 + 4 * dy + 12, rw, 24, ID_VSYNC);
       make(L"STATIC", L"", 0, rx, y0 + 5 * dy + 8, rw, 70, ID_DELAY);
-      const int yb = y0 + 7 * dy + 8, yb2 = yb + 42;
+      const int yb = y0 + 9 * dy + 8, yb2 = yb + 42;
       make(L"BUTTON", L"", BS_DEFPUSHBUTTON | WS_TABSTOP, 20, yb, 140, 34, ID_START);
       make(L"BUTTON", L"", BS_PUSHBUTTON | WS_TABSTOP, 170, yb, 100, 34, ID_STOP);
       make(L"BUTTON", L"", BS_PUSHBUTTON | WS_TABSTOP, 280, yb, 200, 34, ID_TEST);
@@ -405,6 +427,8 @@ LRESULT CALLBACK proc(HWND h, UINT m, WPARAM w, LPARAM l) {
       else if (id == ID_TESTDISP) startLive(true);
       else if (id == ID_OPENLOG) onOpenLog();
       else if (id == ID_GEN && code == CBN_SELCHANGE) updateDelayInfo();
+      else if (id == ID_PRESET && code == CBN_SELCHANGE) applyPreset();
+      else if ((id == ID_FLOW && code == CBN_SELCHANGE) || (id == ID_PERF && code == BN_CLICKED)) setSel(ID_PRESET, 0);   // now "Custom"
       return 0;
     }
     case WM_APP_LOG: {
@@ -452,7 +476,7 @@ int runGui(HINSTANCE inst) {
   RegisterClassExW(&wc);
 
   const DWORD style = WS_OVERLAPPED | WS_CAPTION | WS_SYSMENU | WS_MINIMIZEBOX;
-  RECT r = {0, 0, S(720), S(568)};
+  RECT r = {0, 0, S(720), S(632)};
   AdjustWindowRect(&r, style, FALSE);
   const int w = r.right - r.left, hgt = r.bottom - r.top;
   const int x = (GetSystemMetrics(SM_CXSCREEN) - w) / 2, y = (GetSystemMetrics(SM_CYSCREEN) - hgt) / 2;

@@ -8,6 +8,7 @@
 //   perf=1          Performance mode
 //   upscale=5       0 off, 1 nearest, 2 bilinear, 3 bicubic, 4 Lanczos, 5 AI (learned)
 //   sharpen=30      0..100
+//   blur=0          motion blur 0..100 (0 = off)
 #pragma once
 #include <algorithm>
 #include <cctype>
@@ -19,10 +20,10 @@
 namespace ae {
 
 struct GameProfile {
-  int mult = 2, targetFps = 0, flowPercent = 0, upscale = 0, sharpen = 0;
+  int mult = 2, targetFps = 0, flowPercent = 0, upscale = 0, sharpen = 0, motionBlur = 0;
   bool perf = false;
   bool operator==(const GameProfile& o) const {
-    return mult == o.mult && targetFps == o.targetFps && flowPercent == o.flowPercent && upscale == o.upscale && sharpen == o.sharpen && perf == o.perf;
+    return mult == o.mult && targetFps == o.targetFps && flowPercent == o.flowPercent && upscale == o.upscale && sharpen == o.sharpen && perf == o.perf && motionBlur == o.motionBlur;
   }
 };
 using ProfileMap = std::map<std::string, GameProfile>;
@@ -33,6 +34,7 @@ inline GameProfile sanitizeProfile(GameProfile p) {
   p.flowPercent = p.flowPercent <= 0 ? 0 : std::min(100, std::max(10, p.flowPercent));
   p.upscale = std::min(5, std::max(0, p.upscale));
   p.sharpen = std::min(100, std::max(0, p.sharpen));
+  p.motionBlur = std::min(100, std::max(0, p.motionBlur));
   return p;
 }
 
@@ -56,7 +58,7 @@ inline std::string profilesToText(const ProfileMap& m) {
   for (const auto& kv : m) {
     const GameProfile p = sanitizeProfile(kv.second);
     o << "\n[" << kv.first << "]\nmult=" << p.mult << "\ntarget=" << p.targetFps << "\nflow=" << p.flowPercent << "\nperf=" << (p.perf ? 1 : 0)
-      << "\nupscale=" << p.upscale << "\nsharpen=" << p.sharpen << "\n";
+      << "\nupscale=" << p.upscale << "\nsharpen=" << p.sharpen << "\nblur=" << p.motionBlur << "\n";
   }
   return o.str();
 }
@@ -90,6 +92,7 @@ inline ProfileMap profilesFromText(const std::string& text) {
     else if (k == "perf") p.perf = v != 0;
     else if (k == "upscale") p.upscale = v;
     else if (k == "sharpen") p.sharpen = v;
+    else if (k == "blur") p.motionBlur = v;
   }
   for (auto& kv : m) kv.second = sanitizeProfile(kv.second);
   return m;

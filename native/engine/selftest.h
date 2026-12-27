@@ -21,6 +21,9 @@ int runSelfTest(Backend& be, const std::vector<SelfTestCase>& cases, int repeats
 // picture (Lanczos > bilinear on sharp edges, sharpening helps, game-like picture above 38 dB), odd sizes. Returns 0 when all pass.
 int runUpscaleTest(Backend& be, std::ostream& log);
 
+// Motion blur checks (engine kernel mblur): off / still picture untouched, moving picture softened, HUD untouched. 0 = all pass.
+int runBlurTest(Backend& be, std::ostream& log);
+
 // Frame pacing maths (engine/pacing.h): fixed x1..x8 plans and their delay P(1-1/N), source-rate estimator, adaptive target-FPS
 // clock (age of the shown picture ~ one source period, never backwards, never extrapolates), schedule selection. 0 = all pass.
 int runPacingTest(std::ostream& log);

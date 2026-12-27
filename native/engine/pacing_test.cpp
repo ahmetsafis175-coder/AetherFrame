@@ -176,17 +176,17 @@ int runLayoutProfileTest(std::ostream& log) {
 
   // profiles
   ProfileMap pm;
-  GameProfile a; a.mult = 3; a.flowPercent = 25; a.perf = true; a.upscale = 4; a.sharpen = 30;
+  GameProfile a; a.mult = 3; a.flowPercent = 25; a.perf = true; a.upscale = 4; a.sharpen = 30; a.motionBlur = 50;
   GameProfile b; b.mult = 2; b.targetFps = 120;
   pm["game.exe"] = a;
   pm["other game.exe"] = b;
   ProfileMap back = profilesFromText(profilesToText(pm));
   if (back.size() != 2 || !(back["game.exe"] == a) || !(back["other game.exe"] == b)) fail("profiles must survive a write/read round trip");
-  ProfileMap messy = profilesFromText("junk before\n[ C:\\Games\\Foo.EXE ]\nmult = 99\nflow=5\nupscale=9\nsharpen=-4\nfoo=1\n; comment\n[bad\nmult=4\n[]\nmult=5\n");
+  ProfileMap messy = profilesFromText("junk before\n[ C:\\Games\\Foo.EXE ]\nmult = 99\nflow=5\nupscale=9\nsharpen=-4\nblur=500\nfoo=1\n; comment\n[bad\nmult=4\n[]\nmult=5\n");
   if (messy.size() != 1 || !messy.count("foo.exe")) fail("section names are normalised to the lower-case exe name; broken sections ignored");
   else {
     const GameProfile& p = messy["foo.exe"];
-    if (p.mult != 8 || p.flowPercent != 10 || p.upscale != 5 || p.sharpen != 0) fail("profile values are clamped");
+    if (p.mult != 8 || p.flowPercent != 10 || p.upscale != 5 || p.sharpen != 0 || p.motionBlur != 100) fail("profile values are clamped");
   }
   if (normalizeExeName("C:\\Games\\Foo\\Game.EXE") != "game.exe" || normalizeExeName("a/b\\c<d>.exe") != "c_d_.exe" || !normalizeExeName("").empty())
     fail("normalizeExeName");

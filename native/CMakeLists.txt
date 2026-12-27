@@ -14,7 +14,7 @@ if(WIN32)
     ${CMAKE_SOURCE_DIR}/shaders/aether_ai.hlsl
     ${CMAKE_SOURCE_DIR}/shaders/aether_tables.hlsli)
   add_executable(aetherframe WIN32
-    win/main.cpp win/gui.cpp win/app.cpp win/d3d11_backend.cpp win/capture_dxgi.cpp win/presenter.cpp win/osd.cpp win/log.cpp
+    win/main.cpp win/gui.cpp win/app.cpp win/d3d11_backend.cpp win/capture_dxgi.cpp win/presenter.cpp win/osd.cpp win/log.cpp win/sysmon.cpp
     win/aetherframe.rc
     ${ENGINE_SRC} ${CMAKE_BINARY_DIR}/embedded_shaders.cpp)
   set_target_properties(aetherframe PROPERTIES OUTPUT_NAME AETHERFRAME)

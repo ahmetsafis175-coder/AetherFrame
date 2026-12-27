@@ -29,6 +29,7 @@
 #include "log.h"
 #include "osd.h"
 #include "presenter.h"
+#include "sysmon.h"
 
 #ifndef CREATE_WAITABLE_TIMER_HIGH_RESOLUTION
 #define CREATE_WAITABLE_TIMER_HIGH_RESOLUTION 0x00000002
@@ -265,6 +266,7 @@ int runSelfTest(const Settings& s, std::ostream& out) {
   try {
     rc = runSelfTest(be, cases, s.warp ? 2 : 8, log);
     rc |= runUpscaleTest(be, log);            // the upscaler / sharpener on this GPU
+    rc |= runBlurTest(be, log) ? 1 : 0;      // motion blur on this GPU
     rc |= runPacingTest(log);                 // frame pacing maths (no GPU involved)
     rc |= runLayoutProfileTest(log);          // window fit, per-game profile file, quality controller
     rc |= runBudgetTest(log) ? 1 : 0;         // memory budget maths (no GPU involved)
@@ -393,11 +395,11 @@ bool writeTextFile(const std::wstring& path, const std::string& text) {
 
 GameProfile profileOf(const Settings& s) {
   GameProfile p;
-  p.mult = s.mult; p.targetFps = s.targetFps; p.flowPercent = s.flowPercent; p.perf = s.perf; p.upscale = s.upscale; p.sharpen = s.sharpen;
+  p.mult = s.mult; p.targetFps = s.targetFps; p.flowPercent = s.flowPercent; p.perf = s.perf; p.upscale = s.upscale; p.sharpen = s.sharpen; p.motionBlur = s.motionBlur;
   return sanitizeProfile(p);
 }
 void applyProfile(Settings& s, const GameProfile& p) {
-  s.mult = p.mult; s.targetFps = p.targetFps; s.flowPercent = p.flowPercent; s.perf = p.perf; s.upscale = p.upscale; s.sharpen = p.sharpen;
+  s.mult = p.mult; s.targetFps = p.targetFps; s.flowPercent = p.flowPercent; s.perf = p.perf; s.upscale = p.upscale; s.sharpen = p.sharpen; s.motionBlur = p.motionBlur;
   if (p.flowPercent > 0) s.factor = 0;
 }
 
@@ -476,6 +478,11 @@ int runLiveImpl(const Settings& sIn, const std::atomic<bool>& stop, const Logger
     }
   }
 
+  if (s.safe) {
+    s.upscale = 0; s.sharpen = 0; s.motionBlur = 0; s.flowPercent = 25; s.factor = 0; s.perf = true; s.autoTune = false;
+    say("safe mode: real frames only, no upscaling, sharpening or motion blur (Ctrl+Alt+F9 switches generation on)");
+  }
+
   // ---- 3. GPU, capture, sizes ------------------------------------------------------------------------------------------------------
   D3D11Backend be;
   std::string err;
@@ -551,6 +558,7 @@ int runLiveImpl(const Settings& sIn, const std::atomic<bool>& stop, const Logger
     cfg.detectCuts = !s.noCut;
     cfg.sharpWarp = !s.noSharpWarp;
     cfg.staticThr = s.staticThr;
+    cfg.motionBlur = (float)s.motionBlur / 100.f;
     cfg = withPerformanceMode(cfg, governed ? gov.level().perf : s.perf);
     PipelineShape want;
     want.engine = cfg;
@@ -611,7 +619,7 @@ int runLiveImpl(const Settings& sIn, const std::atomic<bool>& stop, const Logger
   int votedN = sch.n, votes = 0;
 
   int cur = 0;
-  bool havePrev = false, bypass = false, lostSaid = false, pairReady = false, iconicSaid = false;
+  bool havePrev = false, bypass = s.safe, lostSaid = false, pairReady = false, iconicSaid = false;
   long long lastSrc = 0, nextTick = 0;
   long long statT0 = qpcNow(), winCheck = qpcNow();
   int srcCount = 0, outCount = 0, statTicks = 0, errStreak = 0, paced = 0, late = 0, sampleIn = 60;
@@ -626,14 +634,32 @@ int runLiveImpl(const Settings& sIn, const std::atomic<bool>& stop, const Logger
   int synN = 0;
   RECT liveCrop = crop;
 
+  unsigned long long realShown = 0, genShown = 0;                                    // totals for the display and the log
+  SysMonitor sysmon;
+  sysmon.init(adapter.get());
   auto present = [&](const Img& im) {
     if (!pres.present(ctx, be.nativeTex(im.id))) be.checkDevice();
     outCount++;
   };
-  auto showReal = [&](const Img& frame) { present(pl.up->run(frame, false)); };      // a captured (BGRA8) frame
+  // shown frames per captured frame: motion blur covers the motion between two SHOWN frames, not between two captured ones
+  auto shownPerSource = [&]() -> float {
+    if (sch.kind == Schedule::Fixed) return (float)sch.n;
+    if (sch.kind == Schedule::Adaptive && est.ready()) return (float)std::max(1.0, s.targetFps * est.period());
+    return 1.f;
+  };
+  // side: 0 = no analysed pair for this frame (never blurred), -1 = it is the older frame of the pair, +1 = the newer one
+  auto showReal = [&](const Img& frame, int side) {                                    // a captured (BGRA8) frame
+    realShown++;
+    if (s.motionBlur > 0 && side != 0) {
+      const Img& blurred = pl.eng->blurReal(frame, side > 0, shownPerSource());
+      if (blurred.id != frame.id) { present(pl.up->run(blurred, true)); return; }
+    }
+    present(pl.up->run(frame, false));
+  };
   auto showGen = [&](const Img& f0, const Img& f1, float t) {
     pl.eng->synthesize(f0, f1, t);
-    present(pl.up->run(pl.eng->output(), true));
+    genShown++;
+    present(pl.up->run(s.motionBlur > 0 ? pl.eng->blurGenerated(shownPerSource()) : pl.eng->output(), true));
   };
   auto closeTiming = [&]() {                                                           // the first generated frame after an analysis has been shown
     if (!timingOpen) return;
@@ -653,6 +679,7 @@ int runLiveImpl(const Settings& sIn, const std::atomic<bool>& stop, const Logger
       else if (e.first == "project" || e.first == "pushpull" || e.first == "cues") R += e.second;
       else if (e.first == "advect" || e.first == "synth") L += e.second;
       else if (e.first == "upscale") U += e.second;
+      else if (e.first == "blur") L += e.second;
     }
     const double Pn = est.ready() ? est.period() : 1.0 / 30;
     const double srcFps = 1.0 / Pn;
@@ -761,7 +788,7 @@ int runLiveImpl(const Settings& sIn, const std::atomic<bool>& stop, const Logger
       if (gap) { pairReady = false; nextTick = 0; if (pl.eng) pl.eng->resetStaticHistory(); }   // no predecessor pair for the HUD mask
 
       if (!havePrev || kind == Schedule::Off || gap) {
-        showReal(pl.slot[cur]);
+        showReal(pl.slot[cur], 0);
         havePrev = true;
         cur = 1 - cur;
         pairReady = false;
@@ -782,7 +809,7 @@ int runLiveImpl(const Settings& sIn, const std::atomic<bool>& stop, const Logger
             const long long due = t0 + (long long)(st.offset * freq);
             if (waitUntil(due, timer, freq, 0.5 * P / sch.n)) late++;
             { const double lm = 1000.0 * (double)(qpcNow() - due) / freq; if (lm > 0) { lateSumMs += lm; if (lm > lateMaxMs) lateMaxMs = lm; } }
-            if (st.real) showReal(f1); else { showGen(f0, f1, (float)st.t); closeTiming(); }
+            if (st.real) showReal(f1, 1); else { showGen(f0, f1, (float)st.t); closeTiming(); }
             if (rebuilt) break;                           // the quality controller built a new Engine: f0 / f1 are gone
           }
           closeTiming();
@@ -807,7 +834,7 @@ int runLiveImpl(const Settings& sIn, const std::atomic<bool>& stop, const Logger
         const pacing::Step st = clk.at((double)nextTick / freq);
         paced++;
         if ((double)(now - nextTick) > 0.5 * (double)Qt) late++;
-        if (st.real) showReal(st.t <= 0.0 ? older : newer); else { showGen(older, newer, (float)st.t); closeTiming(); }
+        if (st.real) showReal(st.t <= 0.0 ? older : newer, st.t <= 0.0 ? -1 : 1); else { showGen(older, newer, (float)st.t); closeTiming(); }
         nextTick += Qt;
         if (rebuilt) { rebuilt = false; break; }
         now = qpcNow();
@@ -828,6 +855,10 @@ int runLiveImpl(const Settings& sIn, const std::atomic<bool>& stop, const Logger
         std::snprintf(pl2, sizeof pl2, "pacing: %d scheduled frames, %d late, mean start lateness %.2f ms, worst %.2f ms", paced, late, lateSumMs / paced, lateMaxMs);
         logLine(pl2);
       }
+      const SysSample sys = sysmon.sample();
+      const std::string sysLine = describe(sys);
+      if (statTicks == 1 || statTicks % 5 == 0)
+        logLine(sysLine + " | shown so far: " + std::to_string(realShown) + " real, " + std::to_string(genShown) + " generated frames");
       wchar_t title[128];
       std::swprintf(title, 128, L"AETHERFRAME  %.0f -> %.0f fps", srcFps, outFps);
       pres.setTitle(title);
@@ -871,6 +902,11 @@ int runLiveImpl(const Settings& sIn, const std::atomic<bool>& stop, const Logger
           std::swprintf(w, 200, L"\n%dx%d -> %dx%d  sharpen %d", srcW, srcH, dstW, dstH, s.sharpen);
           o += w;
         }
+        std::swprintf(w, 200, L"\nframes: %llu real, %llu generated", realShown, genShown);
+        o += w;
+        if (srcFps > 0) { std::swprintf(w, 200, L"\nframe time %.1f ms -> %.1f ms", 1000.0 / srcFps, outFps > 0 ? 1000.0 / outFps : 0.0); o += w; }
+        o += L"\n";
+        o += std::wstring(sysLine.begin(), sysLine.end());          // ASCII only
         RECT anchor;
         if (pres.clientRectOnScreen(anchor)) osd.update(o, anchor);
       }
@@ -888,14 +924,26 @@ int runLiveImpl(const Settings& sIn, const std::atomic<bool>& stop, const Logger
 int runLive(const Settings& s, const std::atomic<bool>& stop, const Logger& sayRaw) {
   logOpen();
   const Logger say = [&sayRaw](const std::string& m) { logLine(m); sayRaw(m); };
-  try {
-    return runLiveImpl(s, stop, say);
-  } catch (const std::exception& e) {
-    say(std::string("error: ") + e.what());
-  } catch (...) {
-    say("error: unknown failure (see the log file)");
-  }
-  return 1;
+  auto attempt = [&](const Settings& cfg) -> int {             // -1 = it failed with an error
+    try {
+      return runLiveImpl(cfg, stop, say);
+    } catch (const std::exception& e) {
+      say(std::string("error: ") + e.what());
+    } catch (...) {
+      say("error: unknown failure (see the log file)");
+    }
+    return -1;
+  };
+  int rc = attempt(s);
+  if (rc != -1) return rc;
+  if (s.safe || stop.load()) return 1;
+  say("restarting once in safe mode in 2 seconds ...");
+  if (!sleepOrStop(2.0, stop)) return 1;                        // a reset graphics driver needs a moment
+  Settings safe = s;
+  safe.safe = true;
+  safe.profiles = false;
+  rc = attempt(safe);
+  return rc == -1 ? 1 : rc;
 }
 
 }  // namespace ae

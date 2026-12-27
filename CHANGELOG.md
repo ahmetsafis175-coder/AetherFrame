@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.1.10
+- HUD: the static-pixel mask now only trusts identical pixels that have contrast (glyph and icon edges) and grows 5 px instead of 3.
+  CPU reference, synthetic scenes: HUD text region of the test clip 32.55 -> 38.30 dB, whole frame 35.59 -> 35.71 dB,
+  18-scene benchmark mean 39.88 -> 39.98 dB. Costs a few more shader reads per pixel; GPU time unmeasured.
+- Optional motion blur, off by default (`--motion-blur 0..100`, or the window). It softens the picture on purpose.
+- Presets Performance / Balanced / Quality (`--preset`): shortcuts for Flow Scale and Performance mode.
+- Safe mode (`--safe`); after a failure in live mode the program restarts once in safe mode.
+- Monitoring on the on-screen display and in the log: GPU load / temperature / clock (NVIDIA only), video memory, CPU, RAM,
+  frame time, real and generated frame counts. Unreadable values show "n/a".
+
 ## 0.1.9 (there was no published 0.1.8: that build number was a development-branch run)
 - GPU memory budget: 55 % of dedicated memory, cap 3072 MB, 512 MB kept free (`--vram-percent`, `--vram-cap-mb`, `--vram-reserve-mb`,
   or `vram_percent` / `vram_cap_mb` / `vram_reserve_mb` in settings.ini). Windows' free amount is respected. A setting that does not fit

@@ -42,6 +42,9 @@ void usage() {
       "  --no-auto                          do not let the quality controller change Flow Scale / Performance mode while running\n"
       "  --upscale off|nearest|bilinear|bicubic|lanczos|ai   scale the captured game window up to the monitor (use with --capture window)\n"
       "  --sharpen 0..100                   sharpening of the shown picture (with --upscale ai: strength of the learned stage)\n"
+      "  --motion-blur 0..100               blur along the measured motion (default 0 = off; softer picture, a little more GPU work)\n"
+      "  --preset performance|balanced|quality   Flow Scale 25 % + Performance mode | automatic | Flow Scale 50 %\n"
+      "  --safe                             real frames only, nothing extra (also used automatically once after a failure)\n"
       "  --capture monitor|window           window: after a countdown the window that has the focus is captured (default monitor)\n"
       "  --countdown SECONDS                time to click on the game before it is picked (default 5, 0 = at once)\n"
       "  --profile                          remember / reuse the settings per game (profiles.ini)\n"
@@ -107,6 +110,16 @@ int WINAPI WinMain(HINSTANCE inst, HINSTANCE, LPSTR, int) {
     else if (a == "--perf") s.perf = true;
     else if (a == "--no-auto") s.autoTune = false;
     else if (a == "--sharpen") s.sharpen = std::atoi(val().c_str());
+    else if (a == "--motion-blur") s.motionBlur = std::atoi(val().c_str());
+    else if (a == "--safe") s.safe = true;
+    else if (a == "--preset") {                        // shorthand for --perf / --flow; later options still override it
+      const std::string v = val();
+      if (v == "performance") { s.perf = true; s.flowPercent = 25; }
+      else if (v == "quality") { s.perf = false; s.flowPercent = 50; }
+      else if (v == "balanced") { s.perf = false; s.flowPercent = 0; }
+      else { std::fprintf(stderr, "--preset must be performance, balanced or quality\n"); return 2; }
+      s.autoTune = v == "balanced";
+    }
     else if (a == "--countdown") s.countdown = std::atoi(val().c_str());
     else if (a == "--profile") s.profiles = true;
     else if (a == "--no-osd") s.osd = false;
@@ -138,6 +151,7 @@ int WINAPI WinMain(HINSTANCE inst, HINSTANCE, LPSTR, int) {
   if (s.targetFps != 0 && (s.targetFps < 20 || s.targetFps > 1000)) { std::fprintf(stderr, "--target-fps must be between 20 and 1000\n"); return 2; }
   if (s.flowPercent != 0 && (s.flowPercent < 10 || s.flowPercent > 100)) { std::fprintf(stderr, "--flow must be between 10 and 100\n"); return 2; }
   if (s.factor < 0 || s.factor > 8) { std::fprintf(stderr, "--factor must be between 1 and 8\n"); return 2; }
+  if (s.motionBlur < 0 || s.motionBlur > 100) { std::fprintf(stderr, "--motion-blur must be between 0 and 100\n"); return 2; }
   if (s.sharpen < 0 || s.sharpen > 100) { std::fprintf(stderr, "--sharpen must be between 0 and 100\n"); return 2; }
   if (s.countdown < 0 || s.countdown > 60) s.countdown = 5;
   try {

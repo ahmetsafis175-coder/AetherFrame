@@ -28,9 +28,11 @@ struct Config {
   float refTime = 0.5f;                                     // ... where it is built (the middle of the pair keeps every derived frame close to it)
   float edgeMargin = 3.f;                                   // flow px: a match / sample closer than this to the frame edge counts less (0 outside); 0 = off
   float staticThr = 0.f;                                    // 0..255 units: pixels that changed by at most this are "HUD" (0 = exactly identical; a larger value also catches dithered / noisy HUDs but starts to freeze moving content)
-  int staticDilate = 3;                                     // px: the static (HUD) mask grows by this much around pixel-identical ones, so soft glyph / icon edges stay part of the HUD (0 = off)
+  int staticDilate = 5;                                     // px: the static (HUD) mask grows by this much around pixel-identical ones, so soft glyph / icon edges stay part of the HUD (0 = off)
   float staticCluster = 2.f;                                // ... when at least this many pixels of the (2*dilate+1)^2 window are persistently static (identical in this source pair AND the previous one; thin HUD text has only a few, a coincidence in moving content never lasts two pairs)
   float staticRimMax = 40.f;                                // ... but only over pixels that changed by at most this (0..255 units)
+  float staticEdge = 40.f;                                  // persistent static pixels count only if they differ this much (0..255) from a neighbour (glyph / icon edges); 0 = every static pixel counts
+  float motionBlur = 0.f;                                   // optional motion blur: shutter as a fraction of one shown frame, 0..1 (0 = off, nothing is allocated)
   float staticReject = 1.f;                                 // 1 = a generated pixel never samples a real-frame pixel that lies inside the HUD mask (it takes the other frame instead): no ghost copies of thin HUD text pushed around by the background motion; 0 = off
   float cutThr = 0.18f;                                     // mean abs luminance change that counts as a scene cut
   float validThr = 1e-4f * 0.049787068f;                    // splat-denominator threshold (= 1e-4 * exp(-3))
@@ -94,6 +96,9 @@ class Engine {
   void primeStatic(const Img& f0, const Img& f1);     // only the static (HUD) history step of analyze(): tells the engine that (f0, f1) was the previous source pair (tests / tools)
   void resetStaticHistory() { histValid_ = false; }   // the next pair has no predecessor (capture gap, display change)
   void synthesize(const Img& f0, const Img& f1, float t);
+  // Motion blur (only when Config::motionBlur > 0; call after analyze()). shownPerSource = shown frames per captured frame (2 for x2).
+  const Img& blurGenerated(float shownPerSource);                             // blurs output() of the last synthesize()
+  const Img& blurReal(const Img& frame, bool newer, float shownPerSource);    // blurs a captured frame of the analysed pair (newer = f1)
   void buildProjection(float t);                      // splat + push-pull + occlusion cues for time t into ft_ / cues_ (part of synthesize())
 
   const Stats& stats() const { return stats_; }
@@ -130,7 +135,8 @@ class Engine {
   const Img* curCues_ = nullptr;
   std::vector<Img> ppN_, ppD_, ppE_;
   Buf num_ = kNone, den_ = kNone;
-  Img out_, blit_;
+  Img out_, blit_, mb_;
+  const Img& blurWith(const Img& pic, const Img& flow, int projected, float shownPerSource);
   Stats stats_;
 };
 

@@ -98,6 +98,7 @@ int main(int argc, char** argv) {
       else cases.push_back({640, 360, 2});
       int rc = ae::runSelfTest(be, cases, repeat, std::cout);
       rc |= ae::runUpscaleTest(be, std::cout);
+      rc |= ae::runBlurTest(be, std::cout) ? 1 : 0;
       if (be.oobAccesses()) { std::printf("OOB accesses %lld\n", be.oobAccesses()); rc |= 3; }
       return rc;
     }
@@ -150,6 +151,8 @@ int main(int argc, char** argv) {
       else if (k == "staticCluster") cfg.staticCluster = (float)v;
       else if (k == "staticRimMax") cfg.staticRimMax = (float)v;
       else if (k == "staticReject") cfg.staticReject = (float)v;
+      else if (k == "staticEdge") cfg.staticEdge = (float)v;
+      else if (k == "motionBlur") cfg.motionBlur = (float)v;          // also writes the blurred generated frame instead of the sharp one
       else if (k == "lkWindow") cfg.lkWindow = (int)v;
       else if (k == "candMask") cfg.candMask = (int)v;
       else if (k == "candD1") cfg.candD1 = (int)v;
@@ -224,7 +227,7 @@ int main(int argc, char** argv) {
     }
     std::printf("  total %.1f ms (CPU reference, single thread)   traffic %.1f MB read, %.1f MB written, %.2f M buffer ops\n", total, totRd, totWr, totBuf);
     std::vector<unsigned char> out((size_t)w0 * h0 * 4);
-    be.download(eng.output().id, out.data(), w0 * 4);
+    be.download((cfg.motionBlur > 0.f ? eng.blurGenerated(2.f) : eng.output()).id, out.data(), w0 * 4);
     if (!outp.empty()) writePPM(outp, w0, h0, out);
     if (!flows.empty()) {
       dumpFlow(be, eng.flow01(), flows + ".f01.bin");

@@ -21,6 +21,8 @@ struct Settings {
   bool autoTune = true;         // quality controller: lowers Flow Scale / switches Performance mode on when the GPU is too slow (only when flowPercent and factor are 0)
   int upscale = 0;              // 0 off | 1 nearest | 2 bilinear | 3 bicubic | 4 Lanczos | 5 AI learned (scales the captured game window to the monitor)
   int sharpen = 0;              // 0..100 (with upscale 5 = AI: strength of the learned stage)
+  int motionBlur = 0;           // 0..100: shutter as a share of one shown frame (0 = off)
+  bool safe = false;            // safe mode: real frames only, no upscaling / sharpening / blur, lowest Flow Scale
   bool captureWindow = false;   // capture the game window (found after a countdown) instead of the whole monitor
   int countdown = 5;            // seconds to click on the game before it is picked
   bool osd = true;              // on-screen display (Ctrl+Alt+F8 toggles)

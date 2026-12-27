@@ -423,13 +423,20 @@ AE_KERNEL(proj_advect)
 // ------------------------------------------------------------------------------------------------ 5. static HUD mask, scene cut
 // static_diff: T0, T1 = the two BGRA8 frames, T2 = the "identical" flags of the previous source pair (what this kernel wrote to U1 last time).
 // U0 = (1 where both are (nearly) pixel identical, change in 0..255 units, 0, 1 where that was also true in the previous pair), U1 = (identical, 0, 0, 0) for the next pair.
+// Only high-contrast pixels (>= gF.z, 0..255 units, against a neighbour: glyph and icon edges) count as persistent: flat areas of moving content often look identical by chance.
 // gF.x = threshold in 0..255 units, gF.y = 1 when T2 really holds the previous pair (0 after a start, a cut in capture or a size change).
 void k_static_diff(int2 p) {
   float4 a = T0.Load(int3(p.x, p.y, 0)), b = T1.Load(int3(p.x, p.y, 0));
   float d = max(abs(a.x - b.x), max(abs(a.y - b.y), abs(a.z - b.z))) * 255.0;
   float same = d <= gF.x + 0.01 ? 1.0 : 0.0;
   float before = gF.y > 0.5 ? T2.Load(int3(p.x, p.y, 0)).x : 0.0;
-  U0[p] = float4(same, d, 0.0, same * (before > 0.5 ? 1.0 : 0.0));
+  float edge = 0.0;
+  for (int k = 0; k < 4; k++) {
+    int2 o = k == 0 ? int2(1, 0) : (k == 1 ? int2(-1, 0) : (k == 2 ? int2(0, 1) : int2(0, -1)));
+    float4 n = T0.Load(int3(clamp(p.x + o.x, 0, gDim.x - 1), clamp(p.y + o.y, 0, gDim.y - 1), 0));
+    edge = max(edge, max(abs(a.x - n.x), max(abs(a.y - n.y), abs(a.z - n.z))) * 255.0);
+  }
+  U0[p] = float4(same, d, 0.0, same * (before > 0.5 ? 1.0 : 0.0) * (edge >= gF.z ? 1.0 : 0.0));
   U1[p] = float4(same, 0.0, 0.0, 0.0);
 }
 AE_KERNEL(static_diff)
@@ -505,6 +512,34 @@ void k_synth(int2 p) {
   U0[p] = float4(sm * src.x + (1.0 - sm) * r, sm * src.y + (1.0 - sm) * g, sm * src.z + (1.0 - sm) * b, 1.0);
 }
 AE_KERNEL(synth)
+
+// mblur: optional motion blur along the measured motion. T0 = picture (BGRA8 real frame or RGBA8 generated frame), T1 = flow (flow-res), T4 = static (HUD) mask,
+// B2[0] = scene cut. gDim = picture size, gDim2 = flow-res size, gF.x = part of the pair's motion covered by the blur (shutter / shown frames per source frame),
+// gI.x = 1: T1 holds the projected flows (t->0, t->1), 0: a one-way flow (xy). HUD pixels stay sharp and are never smeared into their surroundings.
+void k_mblur(int2 p) {
+  float4 c = T0.Load(int3(p.x, p.y, 0));
+  float hud = T4.Load(int3(p.x, p.y, 0)).x;
+  float4 f = resize_bil(T1, gDim2, gDim, p);
+  float2 v = gI.x != 0 ? float2(f.z - f.x, f.w - f.y) : float2(f.x, f.y);
+  v = float2(v.x * ((float)gDim.x / (float)gDim2.x) * gF.x, v.y * ((float)gDim.y / (float)gDim2.y) * gF.x);
+  float len = sqrt(v.x * v.x + v.y * v.y);
+  if (B2[0] != 0 || len < 1.0 || hud > 0.99) { U0[p] = float4(c.x, c.y, c.z, 1.0); return; }
+  float cap = min(len, 64.0) / len;
+  int n = clamp((int)ceil(len * cap * 0.5), 2, 12);
+  float3 acc = float3(c.x, c.y, c.z);
+  float wsum = 1.0;
+  for (int i = 0; i < n; i++) {
+    float u = ((float)i + 0.5) / (float)n - 0.5;
+    float2 q = float2((float)p.x + u * v.x * cap, (float)p.y + u * v.y * cap);
+    float w = 1.0 - T4.Load(int3(clamp((int)floor(q.x + 0.5), 0, gDim.x - 1), clamp((int)floor(q.y + 0.5), 0, gDim.y - 1), 0)).x;
+    float4 s = bilc(T0, gDim, q);
+    acc = float3(acc.x + s.x * w, acc.y + s.y * w, acc.z + s.z * w);
+    wsum += w;
+  }
+  acc = float3(acc.x / wsum, acc.y / wsum, acc.z / wsum);
+  U0[p] = float4(hud * c.x + (1.0 - hud) * acc.x, hud * c.y + (1.0 - hud) * acc.y, hud * c.z + (1.0 - hud) * acc.z, 1.0);
+}
+AE_KERNEL(mblur)
 
 // ------------------------------------------------------------------------------------------------ 7. utilities
 // blit: T0 = BGRA8 frame -> U0 = RGBA8 (the presenter only ever shows RGBA8 textures)

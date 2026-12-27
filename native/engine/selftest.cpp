@@ -351,6 +351,65 @@ int runSelfTest(Backend& be, const std::vector<SelfTestCase>& cases, int repeats
   return failures ? 1 : 0;
 }
 
+// Motion blur: off = untouched, still picture = untouched, moving picture = softer along the motion, HUD stays sharp.
+int runBlurTest(Backend& be, std::ostream& log) {
+  const int W = 320, H = 180, shift = 16, pad = 64;
+  int failures = 0;
+  log << "=== motion blur\n";
+  auto check = [&](bool ok, const char* what) { log << (ok ? "  ok    " : "  FAIL  ") << what << "\n"; if (!ok) failures++; };
+  std::vector<uint8_t> wide;
+  textureScene(W + pad, H, wide);
+  auto frame = [&](int offset) {                              // the background panned by `offset` px + a static HUD block
+    std::vector<uint8_t> o((size_t)W * H * 4);
+    for (int y = 0; y < H; y++)
+      for (int x = 0; x < W; x++) {
+        uint8_t* d = &o[((size_t)y * W + x) * 4];
+        const uint8_t* src = &wide[((size_t)y * (W + pad) + (x + offset)) * 4];
+        for (int c = 0; c < 4; c++) d[c] = src[c];
+        if (x >= 16 && x < 80 && y >= 8 && y < 24) d[0] = d[1] = d[2] = ((x / 2 + y / 2) & 1) ? 255 : 0;
+      }
+    return o;
+  };
+  auto fetch = [&](const Img& im) { std::vector<uint8_t> o((size_t)im.w * im.h * 4); be.download(im.id, o.data(), im.w * 4); return o; };
+  auto run = [&](float blur, int step, std::vector<uint8_t>& sharp, std::vector<uint8_t>& soft, bool& sameTexture) {
+    Config cfg;
+    cfg.W = W; cfg.H = H; cfg.flowFactor = 2; cfg.motionBlur = blur;
+    Engine eng(be, cfg);
+    Img in[3] = {eng.newInput(), eng.newInput(), eng.newInput()};
+    for (int i = 0; i < 3; i++) { const std::vector<uint8_t> px = frame(8 + step * i); be.upload(in[i].id, px.data(), W * 4); }
+    eng.analyze(in[0], in[1]);                                // two pairs, so the HUD history is valid
+    eng.analyze(in[1], in[2]);
+    eng.synthesize(in[1], in[2], 0.5f);
+    sharp = fetch(eng.output());
+    const Img& b = eng.blurGenerated(2.f);
+    sameTexture = b.id == eng.output().id;
+    soft = fetch(b);
+  };
+  auto detail = [&](const std::vector<uint8_t>& p) {          // horizontal gradient energy away from the HUD and the borders
+    double e = 0;
+    for (int y = 40; y < H - 16; y++)
+      for (int x = 32; x < W - 32; x++) { const double d = (double)p[((size_t)y * W + x + 1) * 4 + 1] - p[((size_t)y * W + x) * 4 + 1]; e += d * d; }
+    return e;
+  };
+  auto maxDiff = [&](const std::vector<uint8_t>& a, const std::vector<uint8_t>& b, int x0, int y0, int x1, int y1) {
+    int m = 0;
+    for (int y = y0; y < y1; y++)
+      for (int x = x0; x < x1; x++)
+        for (int c = 0; c < 3; c++) m = std::max(m, std::abs((int)a[((size_t)y * W + x) * 4 + c] - (int)b[((size_t)y * W + x) * 4 + c]));
+    return m;
+  };
+  std::vector<uint8_t> sharp, soft;
+  bool same = false;
+  run(0.f, shift, sharp, soft, same);
+  check(same, "switched off: the picture is passed through");
+  run(1.f, 0, sharp, soft, same);
+  check(!same && maxDiff(sharp, soft, 0, 0, W, H) <= 1, "still picture: unchanged");
+  run(1.f, shift, sharp, soft, same);
+  check(detail(soft) < 0.85 * detail(sharp), "moving picture: softer along the motion");
+  check(maxDiff(sharp, soft, 20, 11, 76, 21) <= 2, "static HUD block: stays sharp");
+  return failures;
+}
+
 int runUpscaleTest(Backend& be, std::ostream& log) {
   int failures = 0;
   char line[512];

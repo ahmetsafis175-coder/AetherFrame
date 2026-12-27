@@ -64,6 +64,7 @@ Engine::Engine(Backend& be, const Config& cfg) : be_(be), cfg_(cfg) {
   }
   out_ = tex(cfg_.W, cfg_.H, Fmt::RGBA8);
   blit_ = tex(cfg_.W, cfg_.H, Fmt::RGBA8);
+  if (cfg_.motionBlur > 0.f) mb_ = tex(cfg_.W, cfg_.H, Fmt::RGBA8);
 }
 
 Img Engine::tex(int w, int h, Fmt f) {
@@ -157,6 +158,7 @@ void Engine::staticDiff(const Img& f0, const Img& f1) {
   Params p = dims(staticMask_);
   p.f[0] = cfg_.staticThr;
   p.f[1] = histValid_ ? 1.f : 0.f;
+  p.f[2] = cfg_.staticEdge;
   b.t[0] = f0.id; b.t[1] = f1.id; b.t[2] = staticHist_[histCur_].id;
   b.u[0] = staticAux_.id; b.u[1] = staticHist_[1 - histCur_].id;
   go(K::static_diff, b, p);
@@ -394,5 +396,23 @@ void Engine::synthesize(const Img& f0, const Img& f1, float t) {
   }
   be_.endStage();
 }
+
+const Img& Engine::blurWith(const Img& pic, const Img& flow, int projected, float shownPerSource) {
+  if (mb_.id == kNone) return pic;
+  be_.beginStage("blur");
+  Bind b;
+  Params p = dims(mb_);
+  p.dim2[0] = fw_; p.dim2[1] = fh_;
+  p.f[0] = std::min(1.f, cfg_.motionBlur) / std::max(1.f, shownPerSource);
+  p.i[0] = projected;
+  b.t[0] = pic.id; b.t[1] = flow.id; b.t[4] = staticMask_.id;
+  b.b[2] = cutBuf_; b.u[0] = mb_.id;
+  go(K::mblur, b, p);
+  be_.endStage();
+  return mb_;
+}
+
+const Img& Engine::blurGenerated(float shownPerSource) { return blurWith(out_, curFt_ ? *curFt_ : ft_, 1, shownPerSource); }
+const Img& Engine::blurReal(const Img& frame, bool newer, float shownPerSource) { return blurWith(frame, newer ? f10_ : f01_, 0, shownPerSource); }
 
 }  // namespace ae
