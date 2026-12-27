@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.1.15
+## 0.1.16
 - Half-transparent crosshairs and other thin static lines are now protected. CPU reference, test clip: crosshair area
   21.5 -> 32.9 dB; whole frame 35.1 -> 35.3 dB; ammo text and benchmark mean essentially unchanged.
 - ROADMAP.md: what "finished" means and where development stands.

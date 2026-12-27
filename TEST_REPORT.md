@@ -1,4 +1,4 @@
-# Test report (0.1.15)
+# Test report (0.1.16)
 
 | Kind | What ran | Where | Result |
 |---|---|---|---|
