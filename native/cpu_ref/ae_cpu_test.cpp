@@ -152,6 +152,7 @@ int main(int argc, char** argv) {
       else if (k == "staticRimMax") cfg.staticRimMax = (float)v;
       else if (k == "staticReject") cfg.staticReject = (float)v;
       else if (k == "staticEdge") cfg.staticEdge = (float)v;
+      else if (k == "staticRidge") cfg.staticRidge = (float)v;
       else if (k == "motionBlur") cfg.motionBlur = (float)v;          // also writes the blurred generated frame instead of the sharp one
       else if (k == "lkWindow") cfg.lkWindow = (int)v;
       else if (k == "candMask") cfg.candMask = (int)v;

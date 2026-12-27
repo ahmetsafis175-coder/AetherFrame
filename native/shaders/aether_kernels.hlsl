@@ -425,6 +425,17 @@ AE_KERNEL(proj_advect)
 // U0 = (1 where both are (nearly) pixel identical, change in 0..255 units, 0, 1 where that was also true in the previous pair), U1 = (identical, 0, 0, 0) for the next pair.
 // Only high-contrast pixels (>= gF.z, 0..255 units, against a neighbour: glyph and icon edges) count as persistent: flat areas of moving content often look identical by chance.
 // gF.x = threshold in 0..255 units, gF.y = 1 when T2 really holds the previous pair (0 after a start, a cut in capture or a size change).
+float luma_at(Texture2D<float4> t, int x, int y) {
+  float4 c = t.Load(int3(clamp(x, 0, gDim.x - 1), clamp(y, 0, gDim.y - 1), 0));
+  return (0.299 * c.x + 0.587 * c.y + 0.114 * c.z) * 255.0;
+}
+// how much a pixel stands out from BOTH sides 2 px away (horizontally or vertically), brighter or darker: large only on lines up to 3 px thin
+float thin_ridge(Texture2D<float4> t, int2 p) {
+  float c = luma_at(t, p.x, p.y);
+  float l = c - luma_at(t, p.x - 2, p.y), r = c - luma_at(t, p.x + 2, p.y);
+  float u = c - luma_at(t, p.x, p.y - 2), v = c - luma_at(t, p.x, p.y + 2);
+  return max(max(min(l, r), min(-l, -r)), max(min(u, v), min(-u, -v)));
+}
 void k_static_diff(int2 p) {
   float4 a = T0.Load(int3(p.x, p.y, 0)), b = T1.Load(int3(p.x, p.y, 0));
   float d = max(abs(a.x - b.x), max(abs(a.y - b.y), abs(a.z - b.z))) * 255.0;
@@ -436,8 +447,11 @@ void k_static_diff(int2 p) {
     float4 n = T0.Load(int3(clamp(p.x + o.x, 0, gDim.x - 1), clamp(p.y + o.y, 0, gDim.y - 1), 0));
     edge = max(edge, max(abs(a.x - n.x), max(abs(a.y - n.y), abs(a.z - n.z))) * 255.0);
   }
-  U0[p] = float4(same, d, 0.0, same * (before > 0.5 ? 1.0 : 0.0) * (edge >= gF.z ? 1.0 : 0.0));
-  U1[p] = float4(same, 0.0, 0.0, 0.0);
+  // thin half-transparent lines (crosshairs): never pixel identical over a moving background, but a narrow ridge that stays put and changes little
+  float line = (gF.w > 0.0 && d <= 24.0 && thin_ridge(T0, p) >= gF.w && thin_ridge(T1, p) >= gF.w) ? 1.0 : 0.0;
+  float keep = line * (before > 0.5 ? 1.0 : 0.0);
+  U0[p] = float4(max(same, keep), d, 0.0, max(same * (before > 0.5 ? 1.0 : 0.0) * (edge >= gF.z ? 1.0 : 0.0), keep));
+  U1[p] = float4(max(same, line), 0.0, 0.0, 0.0);
 }
 AE_KERNEL(static_diff)
 

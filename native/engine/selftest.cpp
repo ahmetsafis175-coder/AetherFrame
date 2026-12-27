@@ -407,6 +407,39 @@ int runBlurTest(Backend& be, std::ostream& log) {
   run(1.f, shift, sharp, soft, same);
   check(detail(soft) < 0.85 * detail(sharp), "moving picture: softer along the motion");
   check(maxDiff(sharp, soft, 20, 11, 76, 21) <= 2, "static HUD block: stays sharp");
+  // a half-transparent 1 px crosshair over a fast moving background must stay where it is
+  {
+    auto cross = [&](int offset) {
+      std::vector<uint8_t> o = frame(offset);
+      for (int k = 5; k < 14; k++)
+        for (int q = 0; q < 4; q++) {
+          const int x = W / 2 + (q == 0 ? k : q == 1 ? -k : 0), y = H / 2 + (q == 2 ? k : q == 3 ? -k : 0);
+          for (int c = 0; c < 3; c++) { uint8_t& v = o[((size_t)y * W + x) * 4 + c]; v = (uint8_t)((v * 1 + 235 * 9) / 10); }
+        }
+      return o;
+    };
+    auto error = [&](float ridge) {
+      Config cfg;
+      cfg.W = W; cfg.H = H; cfg.flowFactor = 2; cfg.staticRidge = ridge;
+      Engine eng(be, cfg);
+      Img in[3] = {eng.newInput(), eng.newInput(), eng.newInput()};
+      for (int i = 0; i < 3; i++) { const std::vector<uint8_t> px = cross(8 + shift * i); be.upload(in[i].id, px.data(), W * 4); }
+      eng.analyze(in[0], in[1]);
+      eng.analyze(in[1], in[2]);
+      eng.synthesize(in[1], in[2], 0.5f);
+      const std::vector<uint8_t> out = fetch(eng.output()), ref = cross(8 + shift + shift / 2);
+      double e = 0;
+      for (int k = 5; k < 14; k++)
+        for (int q = 0; q < 4; q++) {
+          const int x = W / 2 + (q == 0 ? k : q == 1 ? -k : 0), y = H / 2 + (q == 2 ? k : q == 3 ? -k : 0);
+          e += std::abs((int)out[((size_t)y * W + x) * 4 + 1] - (int)ref[((size_t)y * W + x) * 4 + 1]);
+        }
+      return e / 36.0;                          // mean absolute error of the green channel on the crosshair pixels
+    };
+    const double without = error(0.f), with = error(Config().staticRidge);
+    log << "  crosshair error (0..255): without thin-line protection " << without << ", with " << with << "\n";
+    check(with < 20.0 && with < 0.6 * without, "half-transparent crosshair stays put over a moving background");
+  }
   return failures;
 }
 

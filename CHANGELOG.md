@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.1.15
+- Half-transparent crosshairs and other thin static lines are now protected. CPU reference, test clip: crosshair area
+  21.5 -> 32.9 dB; whole frame 35.1 -> 35.3 dB; ammo text and benchmark mean essentially unchanged.
+- ROADMAP.md: what "finished" means and where development stands.
+
 ## 0.1.13
 - HUD: faint rim pixels are now protected over moving backgrounds too (limit 40 -> 60). Test clip HUD region 38.30 -> 39.13 dB,
   worst sampled frame 29.9 -> 33.1 dB or better; whole frame and benchmark mean unchanged. One synthetic scene (hud8) loses up to

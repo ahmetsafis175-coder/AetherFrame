@@ -1,10 +1,10 @@
-# Test report (0.1.13)
+# Test report (0.1.15)
 
 | Kind | What ran | Where | Result |
 |---|---|---|---|
 | CPU | C++ unit tests + self-test 360p, with ASan + UBSan | Linux (local and GitHub Actions) | pass |
 | CPU | 9 Python tests of the reference implementation (not of the Windows program) | Linux | pass |
-| CPU / Software GPU | motion blur: off and still pictures untouched, moving picture softened, HUD block untouched | Linux and WARP | pass |
+| CPU / Software GPU | motion blur: off and still pictures untouched, moving picture softened, HUD block untouched, half-transparent crosshair stays put | Linux and WARP | pass |
 | Simulated | memory budget maths, fit ladder, GPU report text | Linux and Windows | pass |
 | Software GPU | 35 HLSL kernels with fxc; self-test on Microsoft WARP (Direct3D 11), incl. memory estimate = real allocation and refusal at a 1 MB budget | GitHub Actions (Windows) | pass |
 | Real GPU | Quadro M4000M | - | **not run** |
