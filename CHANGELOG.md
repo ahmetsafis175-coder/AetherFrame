@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.1.13
+- HUD: faint rim pixels are now protected over moving backgrounds too (limit 40 -> 60). Test clip HUD region 38.30 -> 39.13 dB,
+  worst sampled frame 29.9 -> 33.1 dB or better; whole frame and benchmark mean unchanged. One synthetic scene (hud8) loses up to
+  0.4 dB, another (hud18) gains up to 0.3 dB.
+
 ## 0.1.11
 - HUD: the static-pixel mask now only trusts identical pixels that have contrast (glyph and icon edges) and grows 5 px instead of 3.
   CPU reference, synthetic scenes: HUD text region of the test clip 32.55 -> 38.30 dB, whole frame 35.59 -> 35.71 dB,

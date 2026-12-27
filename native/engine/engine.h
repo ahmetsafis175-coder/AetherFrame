@@ -30,7 +30,7 @@ struct Config {
   float staticThr = 0.f;                                    // 0..255 units: pixels that changed by at most this are "HUD" (0 = exactly identical; a larger value also catches dithered / noisy HUDs but starts to freeze moving content)
   int staticDilate = 5;                                     // px: the static (HUD) mask grows by this much around pixel-identical ones, so soft glyph / icon edges stay part of the HUD (0 = off)
   float staticCluster = 2.f;                                // ... when at least this many pixels of the (2*dilate+1)^2 window are persistently static (identical in this source pair AND the previous one; thin HUD text has only a few, a coincidence in moving content never lasts two pairs)
-  float staticRimMax = 40.f;                                // ... but only over pixels that changed by at most this (0..255 units)
+  float staticRimMax = 60.f;                                // ... but only over pixels that changed by at most this (0..255 units)
   float staticEdge = 40.f;                                  // persistent static pixels count only if they differ this much (0..255) from a neighbour (glyph / icon edges); 0 = every static pixel counts
   float motionBlur = 0.f;                                   // optional motion blur: shutter as a fraction of one shown frame, 0..1 (0 = off, nothing is allocated)
   float staticReject = 1.f;                                 // 1 = a generated pixel never samples a real-frame pixel that lies inside the HUD mask (it takes the other frame instead): no ghost copies of thin HUD text pushed around by the background motion; 0 = off
