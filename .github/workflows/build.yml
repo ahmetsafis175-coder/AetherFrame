@@ -4,7 +4,7 @@ name: Build AETHERFRAME for Windows
 
 on:
   push:
-    branches: [main, master]
+    branches: [main, master, 'dev/**']   # dev/** builds and tests, but never publishes a release
     paths-ignore: ['docs/**', 'index.html', 'compare.mp4', 'tools/**', '**.md', 'PUBLISH_AR.md']   # website/doc edits do not rebuild or publish a new release
   workflow_dispatch:
 
@@ -16,7 +16,25 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  # CPU tests (no GPU): the same HLSL kernels compiled as C++, with AddressSanitizer + UndefinedBehaviorSanitizer.
+  cpu-tests:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - name: C++ unit tests and self-test with sanitizers
+        run: |
+          cmake -S native -B build-cpu -DAE_SANITIZE=ON
+          cmake --build build-cpu --parallel
+          ./build-cpu/ae_cpu_test --unit
+          ./build-cpu/ae_cpu_test --selftest --size 360
+      - name: Python unit tests (reference implementation)
+        run: |
+          pip install numpy opencv-python-headless scikit-image
+          python -m unittest discover -s tests -v
+
   windows:
+    needs: cpu-tests
     runs-on: windows-latest
     timeout-minutes: 45
     steps:
@@ -37,11 +55,10 @@ jobs:
       # (The program compiles the same file again at start-up; this step just makes any problem easy to read.)
       - name: HLSL compile check (every kernel)
         shell: pwsh
-        continue-on-error: true
         run: |
           $fxc = Get-ChildItem "${env:ProgramFiles(x86)}\Windows Kits\10\bin" -Recurse -Filter fxc.exe -ErrorAction SilentlyContinue |
                  Where-Object { $_.FullName -match '\\x64\\' } | Sort-Object FullName -Descending | Select-Object -First 1
-          if (-not $fxc) { 'fxc.exe was not found on this runner; skipped' | Tee-Object -FilePath shader_check.txt; exit 0 }
+          if (-not $fxc) { 'FAILED  fxc.exe was not found on this runner' | Tee-Object -FilePath shader_check.txt; exit 1 }
           $src = 'native\shaders\aether_kernels.hlsl'
           $aiSrc = 'native\shaders\aether_ai.hlsl'
           # the optional ai_* kernels are compiled as "main source + aether_ai.hlsl" (exactly what the program does); the temp file sits next to the
@@ -85,7 +102,6 @@ jobs:
       - name: Self-test on the software renderer (WARP)
         id: selftest
         shell: pwsh
-        continue-on-error: true
         timeout-minutes: 20
         run: |
           $exe = Join-Path $PWD 'build\Release\AETHERFRAME.exe'
@@ -170,7 +186,8 @@ jobs:
           Set-Content -Path release_notes_final.md -Value $t -Encoding utf8
 
       - name: Create the Release
-        if: github.event_name == 'push' || github.event_name == 'workflow_dispatch'
+        # only from main, and only when every step above (HLSL check, build, WARP self-test) succeeded
+        if: success() && github.ref == 'refs/heads/main'
         shell: pwsh
         env:
           GH_TOKEN: ${{ github.token }}

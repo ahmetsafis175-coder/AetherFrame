@@ -4,6 +4,7 @@
 
 #include <atomic>
 #include <cstdio>
+#include <cwchar>
 #include <sstream>
 #include <string>
 #include <thread>
@@ -143,7 +144,8 @@ void updateDelayInfo() {
   wchar_t b[400];
   if (gsel < 6) {
     const int n = kMults[gsel];
-    wsprintfW(b, t.delayFixed, n - 1, n, (n - 1) * 1000 / (n * 30), (n - 1) * 1000 / (n * 60));
+    std::swprintf(b, 400, t.delayFixed, n - 1, n, (n - 1) * 1000 / (n * 30), (n - 1) * 1000 / (n * 60));
+    b[399] = L'\0';
   } else {
     lstrcpynW(b, t.delayTarget, 400);
   }
@@ -270,6 +272,10 @@ ae::Settings collect() {
   const int m = selOf(ID_MODE);
   s.mode = m == 1 ? "fullscreen" : (m == 2 ? "overlay" : "window");
   s.vsync = checked(ID_VSYNC);
+  // memory budget: no controls in the window yet; edit these keys in settings.ini
+  s.vram.percent = getInt(L"vram_percent", s.vram.percent);
+  s.vram.capMB = getInt(L"vram_cap_mb", s.vram.capMB);
+  s.vram.reserveMB = getInt(L"vram_reserve_mb", s.vram.reserveMB);
   return s;
 }
 

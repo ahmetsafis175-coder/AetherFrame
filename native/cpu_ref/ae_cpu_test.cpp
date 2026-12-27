@@ -86,6 +86,7 @@ int main(int argc, char** argv) {
       int fails = ae::cpuUnitTests();
       fails += ae::runPacingTest(std::cout);
       fails += ae::runLayoutProfileTest(std::cout);
+      fails += ae::runBudgetTest(std::cout);
       std::printf("unit tests: %s (%d failures)\n", fails ? "FAIL" : "ok", fails);
       return fails ? 1 : 0;
     }

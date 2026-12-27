@@ -228,7 +228,15 @@ void D3D11Backend::releaseResources() {
   bytes_ = 0;
 }
 
+void D3D11Backend::reserveBytes(unsigned long long more) const {
+  if (!limit_ || bytes_ + more <= limit_) return;
+  throw std::runtime_error("not enough graphics memory: this needs more than the " + std::to_string(limit_ >> 20) +
+                           " MB budget. Lower the Flow Scale or the upscaling, or raise --vram-percent / --vram-cap-mb.");
+}
+
 Tex D3D11Backend::newTex(int w, int h, Fmt fmt) {
+  const unsigned long long size = (unsigned long long)w * (unsigned long long)h * (fmt == Fmt::F32x4 ? 16u : 4u);
+  reserveBytes(size);
   Tx t;
   t.w = w; t.h = h; t.fmt = fmt;
   D3D11_TEXTURE2D_DESC d = {};
@@ -245,12 +253,13 @@ Tex D3D11Backend::newTex(int w, int h, Fmt fmt) {
     hr = dev_->CreateUnorderedAccessView(t.tex.get(), nullptr, t.uav.put());
     if (FAILED(hr)) throw std::runtime_error("CreateUnorderedAccessView failed " + hex(hr));
   }
-  bytes_ += (unsigned long long)w * (unsigned long long)h * (fmt == Fmt::F32x4 ? 16u : 4u);
+  bytes_ += size;
   tex_.push_back(std::move(t));
   return (Tex)tex_.size() - 1;
 }
 
 Buf D3D11Backend::newBuf(int nInts) {
+  reserveBytes((unsigned long long)nInts * 4u);
   Bf b;
   b.n = nInts;
   D3D11_BUFFER_DESC d = {};

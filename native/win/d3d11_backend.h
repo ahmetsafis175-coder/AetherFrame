@@ -31,6 +31,8 @@ class D3D11Backend : public Backend {
   // automatic quality control picks another Flow Scale. Destroy the old Engine / Upscaler objects first. Compiled shaders stay.
   void releaseResources();
   unsigned long long allocatedBytes() const { return bytes_; }       // GPU memory taken by the textures and buffers created so far
+  // 0 = no limit. newTex / newBuf throw a plain-language error instead of allocating past this many bytes.
+  void setBudgetBytes(unsigned long long b) { limit_ = b; }
   // Throws std::runtime_error with a plain-language reason when the GPU was reset, removed or hung (Windows "TDR").
   // Cheap: call it after anything that can fail silently (presenting, a long frame).
   void checkDevice();
@@ -71,7 +73,8 @@ class D3D11Backend : public Backend {
   std::vector<Tx> tex_;
   std::vector<Bf> buf_;
   std::string flName_;
-  unsigned long long bytes_ = 0;
+  unsigned long long bytes_ = 0, limit_ = 0;
+  void reserveBytes(unsigned long long more) const;
 
   bool timing_ = false;
   ComPtr<ID3D11Query> disjoint_;

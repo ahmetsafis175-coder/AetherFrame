@@ -28,4 +28,7 @@ int runPacingTest(std::ostream& log);
 // Geometry (fit into the monitor, window capture region) and the per-game profile file format (engine/layout.h, profiles.h).
 int runLayoutProfileTest(std::ostream& log);
 
+// Memory budget, fit ladder and GPU report (engine/gpu_budget.h, gpu_caps.h). 0 = all pass.
+int runBudgetTest(std::ostream& log);
+
 }  // namespace ae

@@ -3,7 +3,7 @@ project(AETHERFRAME_native CXX)
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 
-set(ENGINE_SRC engine/engine.cpp engine/upscaler.cpp engine/selftest.cpp engine/pacing_test.cpp)
+set(ENGINE_SRC engine/engine.cpp engine/upscaler.cpp engine/selftest.cpp engine/pacing_test.cpp engine/budget_test.cpp)
 
 if(WIN32)
   enable_language(RC)           # the program icon + version info (win/aetherframe.rc)
@@ -34,9 +34,14 @@ if(WIN32)
 endif()
 
 # CPU reference tool: the SAME HLSL kernels compiled as C++. Needs GCC (single-precision constants flag); not built with MSVC.
+option(AE_SANITIZE "Build the CPU tools with AddressSanitizer + UndefinedBehaviorSanitizer" OFF)
 option(AE_BUILD_CPU_TOOLS "Build ae_cpu_test (CPU reference, unit tests, self-test)" ON)
 if(AE_BUILD_CPU_TOOLS AND CMAKE_CXX_COMPILER_ID STREQUAL "GNU")
   add_executable(ae_cpu_test cpu_ref/ae_cpu_test.cpp cpu_ref/cpu_backend.cpp ${ENGINE_SRC})
   set_source_files_properties(cpu_ref/cpu_backend.cpp PROPERTIES COMPILE_OPTIONS "-fsingle-precision-constant;-ffp-contract=off")
   target_compile_options(ae_cpu_test PRIVATE -O2 -Wall)
+  if(AE_SANITIZE)
+    target_compile_options(ae_cpu_test PRIVATE -g -fsanitize=address,undefined -fno-sanitize-recover=all)
+    target_link_options(ae_cpu_test PRIVATE -fsanitize=address,undefined)
+  endif()
 endif()

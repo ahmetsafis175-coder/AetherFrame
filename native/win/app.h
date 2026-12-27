@@ -6,6 +6,8 @@
 #include <string>
 #include <vector>
 
+#include "../engine/gpu_budget.h"
+
 namespace ae {
 
 struct Settings {
@@ -29,6 +31,7 @@ struct Settings {
   bool noSharpWarp = false;      // generated frames sample the real frames with bilinear instead of the sharper clamped bicubic (escape hatch)
   bool synthetic = false;       // live mode on a generated moving test picture instead of the screen (checks engine + window without a game)
   int size = 0;                 // self-test only: 0 = all, else 360 / 720 / 1080
+  BudgetPolicy vram;            // graphics memory budget: 55 % of the card, at most 3072 MB, 512 MB kept free
   std::string shaders;          // empty = HLSL embedded in the exe
   std::string resultFile = "aetherframe_selftest.txt";
 };
@@ -53,6 +56,7 @@ std::vector<AdapterInfo> listAdapters();
 std::vector<MonitorInfo> listMonitors();   // every monitor of every card, in the order of the window's list and of --list
 int bestAdapterIndex();                    // the strongest real card (most dedicated memory; software renderers never), 0 when none
 void printAdapters();                    // --list
+std::string gpuReport(int adapter, const BudgetPolicy& policy);   // capability report of a card (-1 = automatic); --gpu-info
 using Logger = std::function<void(const std::string&)>;
 
 // returns 0 when the self-test passed, 1 on failure. Writes the report to Settings::resultFile as well.

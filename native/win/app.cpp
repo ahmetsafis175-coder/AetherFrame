@@ -2,18 +2,21 @@
 
 #include <windows.h>
 #include <d3d11.h>
-#include <dxgi1_2.h>
+#include <dxgi1_4.h>
 
 #include <cmath>
 #include <algorithm>
 #include <cstdio>
+#include <filesystem>
 #include <fstream>
 #include <iostream>
 #include <memory>
 #include <sstream>
+#include <stdexcept>
 #include <vector>
 
 #include "../engine/engine.h"
+#include "../engine/gpu_caps.h"
 #include "../engine/governor.h"
 #include "../engine/layout.h"
 #include "../engine/pacing.h"
@@ -129,6 +132,89 @@ static ComPtr<IDXGIAdapter1> getAdapter(int index) {
   return ad;
 }
 
+// what the card can do right now (dedicated memory, what Windows still grants us, Direct3D support)
+static GpuCaps queryCaps(IDXGIAdapter1* ad) {
+  GpuCaps c;
+  DXGI_ADAPTER_DESC1 d = {};
+  ad->GetDesc1(&d);
+  c.name = narrow(d.Description);
+  c.vendorId = d.VendorId;
+  c.deviceId = d.DeviceId;
+  c.software = (d.Flags & DXGI_ADAPTER_FLAG_SOFTWARE) != 0;
+  c.memory.dedicatedMB = (unsigned long long)(d.DedicatedVideoMemory >> 20);
+  c.sharedMB = (unsigned long long)(d.SharedSystemMemory >> 20);
+  LARGE_INTEGER v = {};
+  if (SUCCEEDED(ad->CheckInterfaceSupport(__uuidof(IDXGIDevice), &v))) {
+    char t[64];
+    std::snprintf(t, sizeof t, "%u.%u.%u.%u", (unsigned)HIWORD(v.HighPart), (unsigned)LOWORD(v.HighPart), (unsigned)HIWORD(v.LowPart), (unsigned)LOWORD(v.LowPart));
+    c.driver = t;
+  }
+  ComPtr<IDXGIAdapter3> ad3;                              // Windows 10+
+  DXGI_QUERY_VIDEO_MEMORY_INFO vm = {};
+  if (SUCCEEDED(ad->QueryInterface(__uuidof(IDXGIAdapter3), (void**)ad3.put())) &&
+      SUCCEEDED(ad3->QueryVideoMemoryInfo(0, DXGI_MEMORY_SEGMENT_GROUP_LOCAL, &vm)) && vm.Budget > 0) {
+    c.memory.osKnown = true;
+    c.memory.osBudgetMB = (unsigned long long)(vm.Budget >> 20);
+    c.memory.osUsageMB = (unsigned long long)(vm.CurrentUsage >> 20);
+  }
+  const D3D_FEATURE_LEVEL want[] = {D3D_FEATURE_LEVEL_11_1, D3D_FEATURE_LEVEL_11_0, D3D_FEATURE_LEVEL_10_0};
+  D3D_FEATURE_LEVEL got = D3D_FEATURE_LEVEL_10_0;
+  ComPtr<ID3D11Device> dev;
+  ComPtr<ID3D11DeviceContext> ctx;
+  HRESULT hr = D3D11CreateDevice(ad, D3D_DRIVER_TYPE_UNKNOWN, nullptr, 0, want, 3, D3D11_SDK_VERSION, dev.put(), &got, ctx.put());
+  if (hr == E_INVALIDARG) hr = D3D11CreateDevice(ad, D3D_DRIVER_TYPE_UNKNOWN, nullptr, 0, want + 1, 2, D3D11_SDK_VERSION, dev.put(), &got, ctx.put());
+  if (SUCCEEDED(hr)) {
+    c.featureLevel = (int)got;
+    c.typedUavStore = true;
+    for (DXGI_FORMAT f : {DXGI_FORMAT_R32G32B32A32_FLOAT, DXGI_FORMAT_R8G8B8A8_UNORM}) {
+      D3D11_FEATURE_DATA_FORMAT_SUPPORT2 s2 = {f, 0};
+      if (FAILED(dev->CheckFeatureSupport(D3D11_FEATURE_FORMAT_SUPPORT2, &s2, sizeof s2)) || !(s2.OutFormatSupport2 & D3D11_FORMAT_SUPPORT2_UAV_TYPED_STORE))
+        c.typedUavStore = false;
+    }
+  }
+  return c;
+}
+
+std::string gpuReport(int adapter, const BudgetPolicy& policy) {
+  ComPtr<IDXGIAdapter1> ad = getAdapter(adapter);
+  if (!ad) return "graphics card not found\n";
+  return capsReport(queryCaps(ad.get()), policy);
+}
+
+// On a real Direct3D 11 device: (1) the memory estimate equals what the backend really allocates, (2) a too small budget
+// stops the allocation with an error instead of going past it.
+static int runDeviceBudgetTest(D3D11Backend& be, std::ostream& log) {
+  int fails = 0;
+  PipelineShape p;
+  p.engine.W = 640; p.engine.H = 360; p.engine.flowFactor = 2;
+  p.dstW = 960; p.dstH = 540; p.sharpen = 0.3f;
+  be.releaseResources();
+  {
+    Engine eng(be, p.engine);
+    eng.newInput();
+    eng.newInput();
+    UpscaleConfig uc;
+    uc.srcW = 640; uc.srcH = 360; uc.dstW = 960; uc.dstH = 540; uc.mode = p.mode; uc.sharpen = p.sharpen;
+    Upscaler up(be, uc);
+    const bool same = be.allocatedBytes() == estimatePipelineBytes(p);
+    log << "Direct3D memory accounting\n  " << (same ? "ok    " : "FAIL  ") << "estimate " << estimatePipelineBytes(p) << " bytes, allocated " << be.allocatedBytes() << "\n";
+    if (!same) fails++;
+  }
+  be.releaseResources();
+  be.setBudgetBytes(1ull << 20);
+  bool refused = false;
+  try {
+    Engine eng(be, p.engine);
+  } catch (const std::runtime_error&) {
+    refused = true;
+  }
+  log << "  " << (refused && be.allocatedBytes() <= (1ull << 20) ? "ok    " : "FAIL  ") << "a 1 MB budget refuses the engine\n";
+  if (!refused || be.allocatedBytes() > (1ull << 20)) fails++;
+  be.setBudgetBytes(0);
+  be.releaseResources();
+  return fails ? 1 : 0;
+}
+
 // ---- timing helpers ---------------------------------------------------------------------------------------------------------
 static long long qpcNow() { LARGE_INTEGER v; QueryPerformanceCounter(&v); return v.QuadPart; }
 static double qpcFreq() { LARGE_INTEGER v; QueryPerformanceFrequency(&v); return (double)v.QuadPart; }
@@ -169,6 +255,7 @@ int runSelfTest(const Settings& s, std::ostream& out) {
   std::ostringstream log;
   log << "AETHERFRAME native engine self-test (Direct3D 11, feature level " << be.featureLevelName() << ")\n";
   log << "GPU: " << (s.warp ? std::string("WARP (Microsoft software renderer)") : adapterLine(adapter.get())) << "\n";
+  if (adapter) log << capsReport(queryCaps(adapter.get()), s.vram);
   std::vector<SelfTestCase> cases;
   if (s.size == 0 || s.size == 360) cases.push_back({640, 360, 2});
   if (s.size == 0 || s.size == 720) cases.push_back({1280, 720, 3});
@@ -180,6 +267,8 @@ int runSelfTest(const Settings& s, std::ostream& out) {
     rc |= runUpscaleTest(be, log);            // the upscaler / sharpener on this GPU
     rc |= runPacingTest(log);                 // frame pacing maths (no GPU involved)
     rc |= runLayoutProfileTest(log);          // window fit, per-game profile file, quality controller
+    rc |= runBudgetTest(log) ? 1 : 0;         // memory budget maths (no GPU involved)
+    rc |= runDeviceBudgetTest(be, log);       // ... and on this Direct3D device
   } catch (const std::exception& e) {
     log << "ERROR: " << e.what() << "\n";
     rc = 1;
@@ -190,8 +279,12 @@ int runSelfTest(const Settings& s, std::ostream& out) {
   logLine(log.str());
   out << log.str();
   if (!s.resultFile.empty()) {
-    std::ofstream(s.resultFile) << log.str();
-    out << "\n(saved to " << s.resultFile << " -- please send that file back)\n";
+    // resultFile is UTF-8; a plain std::ofstream would read it in the ANSI code page and fail for e.g. an Arabic user name
+    std::ofstream f(std::filesystem::u8path(s.resultFile));
+    f << log.str();
+    f.close();
+    if (f) out << "\n(saved to " << s.resultFile << " -- please send that file back)\n";
+    else out << "\n(could NOT write " << s.resultFile << "; copy the text above instead)\n";
   }
   return rc;
 }
@@ -340,9 +433,11 @@ int runLiveImpl(const Settings& sIn, const std::atomic<bool>& stop, const Logger
   ComPtr<IDXGIAdapter1> adapter = getAdapter(procIdx);
   if (!adapter) { say("graphics card " + std::to_string(procIdx) + " not found"); return 2; }
   logf("graphics card that does the work (%s): %s", s.adapter >= 0 ? "chosen" : "picked automatically", adapterLine(adapter.get()).c_str());
-  DXGI_ADAPTER_DESC1 ad = {};
-  adapter->GetDesc1(&ad);
-  const unsigned long long vramMB = (unsigned long long)(ad.DedicatedVideoMemory >> 20);
+  const GpuCaps caps = queryCaps(adapter.get());
+  const unsigned long long vramMB = caps.memory.dedicatedMB;
+  const Budget budget = computeBudget(caps.memory, s.vram);
+  logLine(capsReport(caps, s.vram));
+  if (!unsupportedReason(caps).empty()) { say("this graphics card cannot run AETHERFRAME: " + unsupportedReason(caps)); return 1; }
 
   // ---- 1. which game? (countdown, then the window that has the focus) -------------------------------------------------------------
   GameWindow gw;
@@ -457,13 +552,25 @@ int runLiveImpl(const Settings& sIn, const std::atomic<bool>& stop, const Logger
     cfg.sharpWarp = !s.noSharpWarp;
     cfg.staticThr = s.staticThr;
     cfg = withPerformanceMode(cfg, governed ? gov.level().perf : s.perf);
+    PipelineShape want;
+    want.engine = cfg;
+    want.dstW = dstW; want.dstH = dstH;
+    want.mode = (ScaleMode)(s.upscale > 0 ? s.upscale - 1 : (int)ScaleMode::Lanczos);
+    want.sharpen = (float)s.sharpen / 100.f;
+    const FitResult fit = fitToBudget(want, budget.mb);
+    if (!fit.fits)
+      throw std::runtime_error("not enough graphics memory: the smallest setting needs " + std::to_string(fit.needMB) + " MB but the budget is " +
+                               std::to_string(budget.mb) + " MB (" + budget.why + "). Use a smaller window, or close other programs.");
+    if (!fit.changes.empty()) say("to stay inside the " + std::to_string(budget.mb) + " MB memory budget: " + fit.changes);
+    cfg = fit.shape.engine;
+    be.setBudgetBytes(budget.mb << 20);
     pl.eng.reset(new Engine(be, cfg));
     pl.slot[0] = pl.eng->newInput();
     pl.slot[1] = pl.eng->newInput();
     UpscaleConfig uc;
     uc.srcW = srcW; uc.srcH = srcH; uc.dstW = dstW; uc.dstH = dstH;
-    uc.mode = (ScaleMode)(s.upscale > 0 ? s.upscale - 1 : (int)ScaleMode::Lanczos);
-    uc.sharpen = (float)s.sharpen / 100.f;
+    uc.mode = fit.shape.mode;
+    uc.sharpen = fit.shape.sharpen;
     pl.up.reset(new Upscaler(be, uc));
     if (uc.mode == ScaleMode::AI) logf("%s", pl.up->aiNote().c_str());
   };

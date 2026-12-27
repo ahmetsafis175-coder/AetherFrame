@@ -30,6 +30,8 @@ void usage() {
       "  --selftest [--size 360|720|1080]   measure quality and speed on this GPU (writes aetherframe_selftest.txt)\n"
       "  --warp                             use Microsoft's software renderer (for machines without a GPU, e.g. build servers)\n"
       "  --list                             list GPUs and monitors\n"
+      "  --gpu-info                         what the graphics card supports and its memory budget\n"
+      "  --vram-percent N / --vram-cap-mb N / --vram-reserve-mb N   memory budget (default 55, 3072, 512)\n"
       "  --mode window|fullscreen|overlay   how the generated video is shown (default window)\n"
       "  --mult 2..8                        output frames per captured frame (default 2)\n"
       "  --target-fps N                     show N frames per second instead (e.g. 90 from a 40 fps game; whole multiples use the lowest-delay schedule)\n"
@@ -76,7 +78,7 @@ int WINAPI WinMain(HINSTANCE inst, HINSTANCE, LPSTR, int) {
     freopen("CONOUT$", "w", stderr);
   }
   ae::Settings s;
-  bool selftest = false, list = false;
+  bool selftest = false, list = false, info = false;
   for (size_t i = 0; i < args.size(); i++) {
     const std::string& a = args[i];
     auto val = [&]() -> std::string {
@@ -85,6 +87,10 @@ int WINAPI WinMain(HINSTANCE inst, HINSTANCE, LPSTR, int) {
     };
     if (a == "--selftest") selftest = true;
     else if (a == "--list") list = true;
+    else if (a == "--gpu-info") info = true;
+    else if (a == "--vram-percent") s.vram.percent = std::atoi(val().c_str());
+    else if (a == "--vram-cap-mb") s.vram.capMB = std::atoi(val().c_str());
+    else if (a == "--vram-reserve-mb") s.vram.reserveMB = std::atoi(val().c_str());
     else if (a == "--warp") s.warp = true;
     else if (a == "--debug-layer") s.debug = true;
     else if (a == "--vsync") s.vsync = true;
@@ -136,6 +142,7 @@ int WINAPI WinMain(HINSTANCE inst, HINSTANCE, LPSTR, int) {
   if (s.countdown < 0 || s.countdown > 60) s.countdown = 5;
   try {
     if (list) { ae::printAdapters(); return 0; }
+    if (info) { std::fputs(ae::gpuReport(s.adapter, s.vram).c_str(), stdout); return 0; }
     if (selftest) return ae::runSelfTest(s, std::cout);
     if (s.mode != "window" && s.mode != "fullscreen" && s.mode != "overlay") { std::fprintf(stderr, "--mode must be window, fullscreen or overlay\n"); return 2; }
     std::atomic<bool> stop(false);
