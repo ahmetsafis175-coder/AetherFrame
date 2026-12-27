@@ -1,6 +1,6 @@
 # Changelog
 
-## Next release after 0.1.7
+## 0.1.9 (there was no published 0.1.8: that build number was a development-branch run)
 - GPU memory budget: 55 % of dedicated memory, cap 3072 MB, 512 MB kept free (`--vram-percent`, `--vram-cap-mb`, `--vram-reserve-mb`,
   or `vram_percent` / `vram_cap_mb` / `vram_reserve_mb` in settings.ini). Windows' free amount is respected. A setting that does not fit
   is reduced (AI upscaling, then Flow Scale, then sharpening) or refused with a clear message.
