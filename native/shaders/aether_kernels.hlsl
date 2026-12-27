@@ -448,10 +448,10 @@ void k_static_diff(int2 p) {
     edge = max(edge, max(abs(a.x - n.x), max(abs(a.y - n.y), abs(a.z - n.z))) * 255.0);
   }
   // thin half-transparent lines (crosshairs): never pixel identical over a moving background, but a narrow ridge that stays put and changes little
-  float line = (gF.w > 0.0 && d <= 24.0 && thin_ridge(T0, p) >= gF.w && thin_ridge(T1, p) >= gF.w) ? 1.0 : 0.0;
-  float keep = line * (before > 0.5 ? 1.0 : 0.0);
+  float thinLine = (gF.w > 0.0 && d <= 24.0 && thin_ridge(T0, p) >= gF.w && thin_ridge(T1, p) >= gF.w) ? 1.0 : 0.0;
+  float keep = thinLine * (before > 0.5 ? 1.0 : 0.0);
   U0[p] = float4(max(same, keep), d, 0.0, max(same * (before > 0.5 ? 1.0 : 0.0) * (edge >= gF.z ? 1.0 : 0.0), keep));
-  U1[p] = float4(max(same, line), 0.0, 0.0, 0.0);
+  U1[p] = float4(max(same, thinLine), 0.0, 0.0, 0.0);
 }
 AE_KERNEL(static_diff)
 
