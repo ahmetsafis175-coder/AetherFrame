@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.1.10
+## 0.1.11
 - HUD: the static-pixel mask now only trusts identical pixels that have contrast (glyph and icon edges) and grows 5 px instead of 3.
   CPU reference, synthetic scenes: HUD text region of the test clip 32.55 -> 38.30 dB, whole frame 35.59 -> 35.71 dB,
   18-scene benchmark mean 39.88 -> 39.98 dB. Costs a few more shader reads per pixel; GPU time unmeasured.
