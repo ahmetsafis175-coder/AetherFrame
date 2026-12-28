@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.1.18
+- With motion blur on, the automatic quality controller now counts the blur of the captured frames too, so it no longer
+  under-estimates the GPU load. Unit test added for the calculation. Not run on a real GPU.
+
 ## 0.1.16
 - Half-transparent crosshairs and other thin static lines are now protected. CPU reference, test clip: crosshair area
   21.5 -> 32.9 dB; whole frame 35.1 -> 35.3 dB; ammo text and benchmark mean essentially unchanged.

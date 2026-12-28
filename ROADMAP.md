@@ -19,9 +19,16 @@ To continue at any time: say "continue"; work resumes at the first open item.
 - [x] حماية مؤشر التصويب شبه الشفاف (0.1.16)
 - [ ] تحسين المشاهد الأضعف في القياس (أنماط متكررة، حواف الأجسام السريعة)
 - [ ] تقليل عدد مراحل الحساب لكرت M4000M دون خسارة جودة
-- [ ] احتساب تكلفة ضبابية الإطارات الحقيقية في متحكم الجودة
+- [x] احتساب تكلفة ضبابية الإطارات الحقيقية في متحكم الجودة (0.1.18)
 - [ ] واجهة بصفحات (Home / Frame Generation / Upscaling / Monitor / Settings)
 - [ ] التقاط عبر Windows Graphics Capture
+
+## نتائج تجارب (لم تُعتمد) / Experiments, not adopted
+CPU benchmark, 2026-12-28. Decide again once GPU times from the M4000M are known.
+- `minCoarse=8` + `candD2=18`: mean PSNR +0.26 dB, worst scene -0.7 dB, 72 more GPU passes.
+- `candD1=8` + `candD2=24`: +0.21 dB, one repeating-pattern scene -2 dB.
+- `itersCoarse=2`: 66 fewer passes, but the screen-edge scene loses up to 4.5 dB.
+- `candMask=126` (Performance candidate): 20 % less memory traffic, -0.24 dB.
 
 ## لا يمكن تحقيقه / Not achievable
 تأخير صفري، أو جودة تساوي DLSS (تحتاج متجهات حركة من داخل اللعبة وكرت RTX).

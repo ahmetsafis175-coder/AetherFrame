@@ -669,7 +669,8 @@ int runLiveImpl(const Settings& sIn, const std::atomic<bool>& stop, const Logger
     if (!be.stageTimes(st)) return;
     // A = analysis (once per source pair), R = flow projection + cues (built once per pair, paid by the first generated frame),
     // L = what every generated frame costs (derive its flows from the projection + warp/blend), U = upscaling of every shown frame
-    double A = 0, R = 0, L = 0, U = 0;
+    double A = 0, R = 0, L = 0, U = 0, blurSum = 0;
+    int blurs = 0;
     std::string line = "GPU ms:";
     for (auto& e : st) {
       char t[64];
@@ -679,13 +680,15 @@ int runLiveImpl(const Settings& sIn, const std::atomic<bool>& stop, const Logger
       else if (e.first == "project" || e.first == "pushpull" || e.first == "cues") R += e.second;
       else if (e.first == "advect" || e.first == "synth") L += e.second;
       else if (e.first == "upscale") U += e.second;
-      else if (e.first == "blur") L += e.second;
+      else if (e.first == "blur") { blurSum += e.second; blurs++; }
     }
     const double Pn = est.ready() ? est.period() : 1.0 / 30;
     const double srcFps = 1.0 / Pn;
     const double outPer = sch.kind == Schedule::Fixed ? (double)sch.n : (sch.kind == Schedule::Adaptive ? std::max(1.0, s.targetFps / srcFps) : 1.0);
+    const double blurMs = blurs ? blurSum / blurs : 0.0;  // one pass per shown frame, the captured ones included
+    L += blurMs;
     gpuAms = A; gpuSms = R + L + U;                      // = GPU time until the first generated frame is ready
-    gpuCostMs = A + R + (outPer - 1.0) * L + outPer * U;
+    gpuCostMs = pacing::gpuCostPerSource(A, R, L, U, blurMs, outPer);
     char t[160];
     std::snprintf(t, sizeof t, "  -> %.2f ms of GPU per source frame (budget %.1f ms)", gpuCostMs, Pn * 1000.0);
     if (s.stats) say(line + t); else logLine(line + t);

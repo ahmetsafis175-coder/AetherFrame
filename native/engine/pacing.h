@@ -180,5 +180,16 @@ inline SharedGpuEstimate sharedGpuEstimate(double gameFps, double costMs, int mu
   return e;
 }
 
+// GPU time AETHERFRAME needs per captured frame, from the measured stage times (ms):
+//   analysis, projection : once per captured frame
+//   perGenerated         : every generated frame (flows + warp/blend + its motion blur)
+//   upscale              : every shown frame
+//   realBlur             : motion blur of the captured frame itself (0 when motion blur is off); it is shown once per captured frame
+//   shownPerSource       : shown frames per captured frame (1 = nothing generated)
+inline double gpuCostPerSource(double analysis, double projection, double perGenerated, double upscale, double realBlur, double shownPerSource) {
+  const double n = shownPerSource < 1.0 ? 1.0 : shownPerSource;
+  return analysis + projection + (n - 1.0) * perGenerated + n * upscale + realBlur;
+}
+
 }  // namespace pacing
 }  // namespace ae

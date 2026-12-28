@@ -129,6 +129,10 @@ int runPacingTest(std::ostream& log) {
     // the more the game already costs, the less a fixed amount of work hurts relatively: output at x2 grows with the multiplier
     if (!(sharedGpuEstimate(30, 8, 4).outputFps > sharedGpuEstimate(30, 8, 2).outputFps)) fail("shared-GPU estimate, multiplier");
   }
+  // 6) GPU cost per captured frame: x2 = 5 + 1 + 1*3 + 2*0.5 = 10; motion blur adds the captured frame's own pass (1.5); x3 = one more generated and shown frame
+  if (std::fabs(gpuCostPerSource(5, 1, 3, 0.5, 0, 2) - 10.0) > 1e-9) fail("GPU cost, x2");
+  if (std::fabs(gpuCostPerSource(5, 1, 3, 0.5, 1.5, 2) - 11.5) > 1e-9) fail("GPU cost, x2 with motion blur on the captured frame");
+  if (std::fabs(gpuCostPerSource(5, 1, 3, 0.5, 0, 3) - 13.5) > 1e-9) fail("GPU cost, x3");
   log << (fails ? "  RESULT: FAIL\n" : "  RESULT: ok\n");
   return fails ? 1 : 0;
 }
