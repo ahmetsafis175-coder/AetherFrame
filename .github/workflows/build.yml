@@ -110,7 +110,7 @@ jobs:
           if (Test-Path aetherframe_selftest.txt) {
             Get-Content aetherframe_selftest.txt
             # a short copy of the key lines as a run annotation (readable without opening the logs)
-            $key = @(Select-String -Path aetherframe_selftest.txt -Pattern 'RESULT|FAIL|AI \(learned\)|quality|===' | ForEach-Object { $_.Line.Trim() } | Select-Object -First 40)
+            $key = @(Select-String -Path aetherframe_selftest.txt -Pattern 'RESULT|FAIL|AI \(neural\)|quality|===' | ForEach-Object { $_.Line.Trim() } | Select-Object -First 40)
             Write-Host "::notice title=WARP self-test (exit $($p.ExitCode))::$($key -join '%0A')"
           } else { Write-Host 'no report file was written' }
           exit $p.ExitCode

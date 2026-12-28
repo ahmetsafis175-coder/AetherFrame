@@ -9,7 +9,7 @@ What it writes under --out:
       three consecutive source frames. The app gets f0 and f2 (a 30 fps pair when the clip is 60 fps) and has to
       invent f1; f1 is the truth to compare against (tools/ai_eval.py does that).
   hr/<clip>_<frame>.png
-      sharp full pictures for training the "AI (learned)" upscale filters (tools/ai_upscale.py train --real-hr).
+      sharp full pictures for training the "AI" upscale network (tools/sr_train.py --real-hr).
   report.txt
       what was kept and why the rest was dropped.
 

@@ -60,7 +60,7 @@ const Text kEn = {
     L"Display mode", {L"Window", L"Borderless full screen", L"Overlay on top of the game"},
     L"Frame generation", {L"x2", L"x3", L"x4", L"x5", L"x6", L"x8", L"Target 60 fps", L"Target 72", L"Target 90", L"Target 120", L"Target 144", L"Target 165", L"Target 240"},
     L"Flow Scale (motion detail)", {L"Auto (recommended)", L"100%", L"50%", L"33%", L"25%", L"20%"},
-    L"Upscaling", {L"Off", L"Nearest", L"Bilinear", L"Bicubic", L"Lanczos (best)", L"AI learned (sharpest)"},
+    L"Upscaling", {L"Off", L"Nearest", L"Bilinear", L"Bicubic", L"Lanczos (best)", L"AI neural (sharpest)"},
     L"Sharpening", {L"Off", L"Light", L"Medium", L"Strong", L"Very strong"},
     L"Graphics card", L"Monitor", L"Performance mode (faster, slightly less exact)", L"Capture only the game window (click on the game after the countdown)",
     L"Remember settings per game", L"On-screen display (FPS and delay)", L"VSync", L"Start", L"Stop", L"Test my graphics card", L"Test the display (no game)",

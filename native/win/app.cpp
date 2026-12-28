@@ -404,7 +404,7 @@ void applyProfile(Settings& s, const GameProfile& p) {
 }
 
 const char* scaleName(int upscale) {
-  static const char* n[] = {"off", "nearest", "bilinear", "bicubic", "Lanczos", "AI (learned)"};
+  static const char* n[] = {"off", "nearest", "bilinear", "bicubic", "Lanczos", "AI (neural)"};
   return n[upscale < 0 || upscale > 5 ? 0 : upscale];
 }
 

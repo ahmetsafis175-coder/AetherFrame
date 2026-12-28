@@ -6,7 +6,6 @@
 #include <stdexcept>
 #include <vector>
 
-#include "ai_weights.h"
 
 namespace ae {
 
@@ -19,10 +18,13 @@ static Params dimsOf(int w, int h) {
 namespace {
 constexpr float kAiOvershoot = 0.25f;   // how far past the local min/max the learned residual may go (fraction of the local range)
 constexpr float kAiMinRatio = 1.12f, kAiMaxRatio = 4.0f;
+constexpr int kAiGroups = 4;            // 16 features, 4 per texel, side by side in one texture
+constexpr int kMaxTexWidth = 16384;     // D3D11 limit
 }
 
 bool Upscaler::aiAvailable(const Backend& be) {
-  return be.hasKernel(K::ai_prep) && be.hasKernel(K::ai_blur_h) && be.hasKernel(K::ai_blur_v) && be.hasKernel(K::ai_apply);
+  return be.hasKernel(K::ai_sr0) && be.hasKernel(K::ai_sr1) && be.hasKernel(K::ai_sr2) && be.hasKernel(K::ai_sr3) && be.hasKernel(K::ai_srout) &&
+         be.hasKernel(K::ai_compose);
 }
 
 Upscaler::Upscaler(Backend& be, const UpscaleConfig& cfg) : be_(be), cfg_(cfg) {
@@ -38,12 +40,11 @@ Upscaler::Upscaler(Backend& be, const UpscaleConfig& cfg) : be_(be), cfg_(cfg) {
       std::snprintf(note, sizeof note, "AI upscale unavailable on this GPU/driver (its shaders did not compile): using Lanczos");
     } else if (ratio < kAiMinRatio || ratio > kAiMaxRatio) {
       std::snprintf(note, sizeof note, "AI upscale needs a scale factor between %.2f and %.1f (this one is %.2f): using Lanczos", kAiMinRatio, kAiMaxRatio, ratio);
+    } else if (cfg_.srcW * kAiGroups > kMaxTexWidth) {
+      std::snprintf(note, sizeof note, "AI upscale: the input is too wide (%d px): using Lanczos", cfg_.srcW);
     } else {
-      int best = 0;
-      for (int m = 1; m < aiw::kModels; m++)
-        if (std::fabs(std::log(ratio / aiw::kRatios[m])) < std::fabs(std::log(ratio / aiw::kRatios[best]))) best = m;
-      aiModel_ = best; ai_ = true;
-      std::snprintf(note, sizeof note, "AI upscale: learned filters trained for x%.2f (this picture is x%.2f)", aiw::kRatios[best], ratio);
+      ai_ = true;
+      std::snprintf(note, sizeof note, "AI upscale: neural network, %dx%d -> %dx%d (x%.2f)", cfg_.srcW, cfg_.srcH, cfg_.dstW, cfg_.dstH, ratio);
     }
     aiNote_ = note;
     if (!ai_) cfg_.mode = ScaleMode::Lanczos;
@@ -53,18 +54,11 @@ Upscaler::Upscaler(Backend& be, const UpscaleConfig& cfg) : be_(be), cfg_(cfg) {
   if (ai_) {
     mid_.w = cfg_.dstW; mid_.h = cfg_.dstH;
     mid_.id = be_.newTex(cfg_.dstW, cfg_.dstH, Fmt::RGBA8);
-    ta_.w = tb_.w = cfg_.dstW; ta_.h = tb_.h = cfg_.dstH;
-    ta_.id = be_.newTex(cfg_.dstW, cfg_.dstH, Fmt::F32x4);
-    tb_.id = be_.newTex(cfg_.dstW, cfg_.dstH, Fmt::F32x4);
-    // weight texture of the chosen model: 21 texels (4 taps each) per row, 216 bucket rows + 1 header row (thresholds)
-    constexpr int kRows = aiw::kBuckets + 1, kTexW = 21;
-    std::vector<float> w((size_t)kRows * kTexW * 4, 0.f);
-    for (int b = 0; b < aiw::kBuckets; b++)
-      for (int t = 0; t < aiw::kTaps; t++) w[((size_t)b * kTexW) * 4 + t] = (float)aiw::kW[aiModel_][b][t] / aiw::kWeightScale;
-    for (int i = 0; i < 4; i++) w[(size_t)aiw::kBuckets * kTexW * 4 + i] = aiw::kThresh[aiModel_][i];
-    wt_.w = kTexW; wt_.h = kRows;
-    wt_.id = be_.newTex(kTexW, kRows, Fmt::F32x4);
-    be_.upload(wt_.id, w.data(), kTexW * 16);
+    fa_.w = fb_.w = cfg_.srcW * kAiGroups; fa_.h = fb_.h = cfg_.srcH;
+    fa_.id = be_.newTex(fa_.w, fa_.h, Fmt::F32x4);
+    fb_.id = be_.newTex(fb_.w, fb_.h, Fmt::F32x4);
+    hr_.w = cfg_.srcW; hr_.h = cfg_.srcH;
+    hr_.id = be_.newTex(hr_.w, hr_.h, Fmt::F32x4);
   } else if (scales() && sharpens()) {
     mid_.w = cfg_.dstW; mid_.h = cfg_.dstH;
     mid_.id = be_.newTex(cfg_.dstW, cfg_.dstH, Fmt::RGBA8);
@@ -82,20 +76,24 @@ const Img& Upscaler::run(const Img& src, bool srcIsRgba8) {
   }
   be_.beginStage("upscale");
   if (ai_) {
-    // 1) Lanczos upscale  2) luma + gradient products  3) Gaussian blur of the products (H, V)  4) learned filter per pixel
+    // 1) the network on the small picture (4 layers + the output layer)  2) Lanczos upscale (colour)  3) put the two together
+    Params ps = dimsOf(cfg_.srcW, cfg_.srcH);
+    { Bind b; b.t[0] = src.id; b.u[0] = fa_.id; be_.dispatch(K::ai_sr0, b, ps); }
+    { Bind b; b.t[0] = fa_.id; b.u[0] = fb_.id; be_.dispatch(K::ai_sr1, b, ps); }
+    { Bind b; b.t[0] = fb_.id; b.u[0] = fa_.id; be_.dispatch(K::ai_sr2, b, ps); }
+    { Bind b; b.t[0] = fa_.id; b.u[0] = fb_.id; be_.dispatch(K::ai_sr3, b, ps); }
+    { Bind b; b.t[0] = fb_.id; b.t[1] = src.id; b.u[0] = hr_.id; be_.dispatch(K::ai_srout, b, ps); }
     Params pd = dimsOf(cfg_.dstW, cfg_.dstH);
+    pd.dim2[0] = cfg_.srcW; pd.dim2[1] = cfg_.srcH;
     {
       Bind b; b.t[0] = src.id; b.u[0] = mid_.id;
-      Params p = pd; p.dim2[0] = cfg_.srcW; p.dim2[1] = cfg_.srcH; p.i[0] = (int)ScaleMode::Lanczos;
+      Params p = pd; p.i[0] = (int)ScaleMode::Lanczos;
       be_.dispatch(K::scale, b, p);
     }
-    { Bind b; b.t[0] = mid_.id; b.u[0] = ta_.id; be_.dispatch(K::ai_prep, b, pd); }
-    { Bind b; b.t[0] = ta_.id; b.u[0] = tb_.id; be_.dispatch(K::ai_blur_h, b, pd); }
-    { Bind b; b.t[0] = tb_.id; b.u[0] = ta_.id; be_.dispatch(K::ai_blur_v, b, pd); }
     {
-      Bind b; b.t[0] = ta_.id; b.t[1] = mid_.id; b.t[2] = wt_.id; b.u[0] = out_.id;
-      Params p = pd; p.f[0] = 1.f + 2.5f * cfg_.sharpen; p.f[1] = kAiOvershoot;
-      be_.dispatch(K::ai_apply, b, p);
+      Bind b; b.t[0] = hr_.id; b.t[1] = mid_.id; b.t[2] = src.id; b.u[0] = out_.id;
+      Params p = pd; p.f[0] = 1.f + 0.6f * cfg_.sharpen; p.f[1] = kAiOvershoot;
+      be_.dispatch(K::ai_compose, b, p);
     }
     be_.endStage();
     return out_;

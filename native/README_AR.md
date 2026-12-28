@@ -135,7 +135,8 @@ cmake/embed_shaders.cmake     يدمج ملفات HLSL داخل الـ exe
 tools/parity.py               مقارنة المحرك الأصلي بمرجع Python والحقيقة (يحتاج حزمة aetherframe من المرحلة 1)
 ../tools/ai_dataset.py        قص مقاطع لعبتك الحقيقية إلى ثلاثيات إطارات وصور حادة
 ../tools/ai_eval.py           قياس توليد الإطارات على مقاطعك (PSNR/SSIM مقابل الإطار الحقيقي)
-../tools/ai_upscale.py        تدريب فلتر «AI (learned)» على لقطاتك (--real-hr) وفحص التطابق
+../tools/sr_train.py          تدريب الشبكة العصبية لوضع تكبير AI (مع --real-hr للقطاتك)
+../tools/sr_export.py         كتابة الشبكة المدرَّبة داخل كود الكرت (aether_ai.hlsl)
 ../tools/AI_REAL_DATA_AR.md   دليل استخدام الأدوات الثلاث
 ```
 

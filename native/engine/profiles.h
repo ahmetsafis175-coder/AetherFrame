@@ -6,7 +6,7 @@
 //   target=0        target FPS (0 = use the multiplier)
 //   flow=25         Flow Scale in percent (0 = automatic)
 //   perf=1          Performance mode
-//   upscale=5       0 off, 1 nearest, 2 bilinear, 3 bicubic, 4 Lanczos, 5 AI (learned)
+//   upscale=5       0 off, 1 nearest, 2 bilinear, 3 bicubic, 4 Lanczos, 5 AI (neural network)
 //   sharpen=30      0..100
 //   blur=0          motion blur 0..100 (0 = off)
 #pragma once

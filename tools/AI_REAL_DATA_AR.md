@@ -1,6 +1,6 @@
 # قياس وتدريب AETHERFRAME على مقاطع لعبتك الحقيقية
 
-كل أرقام المشروع حتى الآن من مشاهد اصطناعية. هذه الأدوات الثلاث تعطيك أرقامًا على لعبتك أنت، وتتيح تدريب فلتر «AI (learned)» على لقطاتها.
+كل أرقام المشروع حتى الآن من مشاهد اصطناعية. هذه الأدوات الثلاث تعطيك أرقامًا على لعبتك أنت، وتتيح تدريب شبكة تكبير AI على لقطاتها.
 
 ## ما تحتاجه
 - Python 3 مع `numpy` و`scipy` و`opencv-python` و`scikit-image`، وبرنامج `ffmpeg` في المسار.
@@ -26,17 +26,15 @@ python3 -I tools/ai_eval.py data/eval --tool /path/to/ae_cpu_test --json eval.js
 - `worst.png` صورة لأسوأ الحالات: الإطار المعطى، والحقيقي، والمولَّد، والخطأ مكبّرًا 4 مرات. **أرسل لي هذه الصورة مع `eval.json`** وسأعرف أين الضعف الحقيقي.
 - للمقارنة مع سلوك الإصدار 0.1.4: أضف `--variant old=maxLevels=5,minCoarse=20,itersFine=2,itersCoarse=4,candMask=0,staticDilate=0,staticThr=3,edgeMargin=0,reuseProjection=0`.
 
-## الخطوة 3 (اختيارية): تدريب فلتر التحسين على لقطاتك
+## الخطوة 3 (اختيارية): تدريب شبكة التكبير على لقطاتك
+تحتاج أيضًا `torch` و`pillow`.
 ```
-python3 -I tools/ai_upscale.py train --tool /path/to/ae_cpu_test --real-hr data/train/hr --header my_weights.h
-python3 -I tools/ai_upscale.py eval  --tool /path/to/ae_cpu_test --header my_weights.h --real-hr data/eval/hr
-python3 -I tools/ai_upscale.py eval  --tool /path/to/ae_cpu_test --real-hr data/eval/hr      # للمقارنة بالأوزان الحالية
+python3 -I tools/sr_train.py  --iters 40000 --real-hr data/train/hr --ckpt my_net.pt
+python3 -I tools/sr_export.py my_net.pt native/shaders/aether_ai.hlsl
 ```
-- التدريب على المعالج ويأخذ بضع دقائق إلى عشرات الدقائق، حسب عدد الصور (`--real-max` يحدد العدد، والافتراضي 60 لكل نسبة).
-- إذا كانت عندك صور رسمتها اللعبة نفسها بدقة أقل (مثل 720p) ومحاذية لصور 1080p، ضعها في مجلد بنفس أسماء الملفات وأضف `--real-lr المجلد`.
-- `--no-synth` يدرّب على صورك وحدها. استخدمه فقط إذا كان عندك 30 صورة فأكثر.
-- لا يتغير شيء في البرنامج حتى تنسخ `my_weights.h` فوق `native/engine/ai_weights.h` وتعيد البناء. احتفظ بنسخة من الأوزان القديمة.
-- اعتمد الأوزان الجديدة فقط إذا تفوقت في خطوة `eval` على مقطع **مختلف** عن مقاطع التدريب.
+- التدريب على المعالج ويأخذ قرابة نصف ساعة أو أكثر. لمتابعة تدريب سابق أضف `--resume old.pt`.
+- لا يتغير شيء في البرنامج حتى تنفّذ الأمر الثاني وتعيد البناء. احتفظ بنسخة من `aether_ai.hlsl` القديم.
+- قارن النتيجة على صور من مقطع **مختلف** بالأمر `ae_cpu_test --upscale` قبل أن تعتمدها.
 
 ## ما لا تقيسه هذه الأدوات
 التأخير الفعلي (يحتاج البرنامج الحقيقي وكاميرا أو مستشعر ضوء)، وزمن الكرت على جهازك، والإحساس عند اللعب. الأرقام هنا لنسخة المعالج من نفس المحرك، وهي دقيقة للصورة الناتجة لا للسرعة.

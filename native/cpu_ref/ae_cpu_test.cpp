@@ -2,7 +2,7 @@
 //   ae_cpu_test --unit
 //   ae_cpu_test --f0 a.ppm --f1 b.ppm [--prev before_a.ppm] [--t 0.5] [--factor 2] --out mid.ppm [--flows prefix] [--no-cut] [--repeat N]
 //   ae_cpu_test --upscale in.ppm --to WxH [--mode 0..4] [--sharpen 0..100] --out big.ppm
-//       runs the app's real Upscaler on one picture. mode: 0 nearest, 1 bilinear, 2 bicubic (Catmull-Rom), 3 Lanczos, 4 AI (learned).
+//       runs the app's real Upscaler on one picture. mode: 0 nearest, 1 bilinear, 2 bicubic (Catmull-Rom), 3 Lanczos, 4 AI (neural).
 //       sharpen uses the same 0..100 scale as the app (Light 15, Medium 30, Strong 50, Very strong 80).
 #include <chrono>
 #include <cstdio>

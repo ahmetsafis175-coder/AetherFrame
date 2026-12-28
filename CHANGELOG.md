@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.1.20
+- AI upscaling is now a small neural network (5 layers, 16 features) instead of the 216 learned filters. x2 PSNR on pictures not
+  used for training, CPU build: text 26.9 -> 30.8 dB, shapes 29.5 -> 32.5, game-like 37.7 -> 39.5, photos 39.5 -> 39.4.
+  At x1.5 photos are 0.6 dB lower than before; text, shapes and the game-like scene are higher. GPU time unmeasured (expect more
+  than before). `tools/sr_train.py` + `tools/sr_export.py` replace `tools/ai_upscale.py`.
+- Crosshair: no more ghost copies of its arms beside it, and arms stay at full strength (a sample that would mix in protected
+  pixels is rejected; thin static lines get a 1 px margin). Test clip crosshair area 31.5 -> 33.0 dB; ammo text unchanged to
+  slightly better; 18-scene mean 39.98 -> 39.95 dB (one hard-edge scene -0.4 dB). Small specks can still appear near it.
+
 ## 0.1.18
 - With motion blur on, the automatic quality controller now counts the blur of the captured frames too, so it no longer
   under-estimates the GPU load. Unit test added for the calculation. Not run on a real GPU.

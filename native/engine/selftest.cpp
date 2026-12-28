@@ -525,9 +525,9 @@ int runUpscaleTest(Backend& be, std::ostream& log) {
       fetch(r);
     }
   }
-  // 6) "AI (learned)" mode: uses the optional ai_* kernels. Where they do not exist the program uses Lanczos, which is checked too.
+  // 6) "AI (neural)" mode: uses the optional ai_* kernels. Where they do not exist the program uses Lanczos, which is checked too.
   if (!Upscaler::aiAvailable(be)) {
-    log << "  AI (learned) mode: its kernels are not available on this GPU/driver, so the program uses Lanczos instead (not tested)\n";
+    log << "  AI (neural) mode: its kernels are not available on this GPU/driver, so the program uses Lanczos instead (not tested)\n";
   } else {
     // 6a) it really switches on for x2 / x1.5 and really falls back outside the trained range
     {
@@ -567,7 +567,7 @@ int runUpscaleTest(Backend& be, std::ostream& log) {
         };
         gain[pass][r] = eval(ScaleMode::AI) - eval(ScaleMode::Lanczos);
       }
-    std::snprintf(line, sizeof line, "  AI (learned) vs plain Lanczos (PSNR gain, x2 / x1.5): textured picture %+.2f / %+.2f dB;  game-like picture %+.2f / %+.2f dB;  hard-edge picture %+.2f / %+.2f dB",
+    std::snprintf(line, sizeof line, "  AI (neural) vs plain Lanczos (PSNR gain, x2 / x1.5): textured picture %+.2f / %+.2f dB;  game-like picture %+.2f / %+.2f dB;  hard-edge picture %+.2f / %+.2f dB",
                   gain[2][0], gain[2][1], gain[1][0], gain[1][1], gain[0][0], gain[0][1]);
     log << line << "\n";
     if (!(gain[2][0] > 0.3 && gain[2][1] > 0.3)) fail("AI mode should clearly beat plain Lanczos on the textured picture");

@@ -450,7 +450,7 @@ void k_static_diff(int2 p) {
   // thin half-transparent lines (crosshairs): never pixel identical over a moving background, but a narrow ridge that stays put and changes little
   float thinLine = (gF.w > 0.0 && d <= 24.0 && thin_ridge(T0, p) >= gF.w && thin_ridge(T1, p) >= gF.w) ? 1.0 : 0.0;
   float keep = thinLine * (before > 0.5 ? 1.0 : 0.0);
-  U0[p] = float4(max(same, keep), d, 0.0, max(same * (before > 0.5 ? 1.0 : 0.0) * (edge >= gF.z ? 1.0 : 0.0), keep));
+  U0[p] = float4(max(same, keep), d, keep, max(same * (before > 0.5 ? 1.0 : 0.0) * (edge >= gF.z ? 1.0 : 0.0), keep));
   U1[p] = float4(max(same, thinLine), 0.0, 0.0, 0.0);
 }
 AE_KERNEL(static_diff)
@@ -475,6 +475,8 @@ AE_KERNEL(static_dilate)
 void k_static_gate(int2 p) {
   float4 o = T0.Load(int3(p.x, p.y, 0)), d = T1.Load(int3(p.x, p.y, 0));
   float m = (o.x > 0.5 || (d.z >= gF.y && o.y <= gF.x)) ? 1.0 : 0.0;
+  for (int k = 0; k < 9 && m < 0.5; k++)          // a thin line (1-2 px) would come out of the following blur at half strength: give it a 1 px margin
+    m = ldc(T0, gDim, p.x + k % 3 - 1, p.y + k / 3 - 1).z > 0.5 ? 1.0 : 0.0;
   U0[p] = float4(m, 0.0, 0.0, 0.0);
 }
 AE_KERNEL(static_gate)
@@ -501,6 +503,19 @@ AE_KERNEL(cut_final)
 // ------------------------------------------------------------------------------------------------ 6. synthesis at full resolution
 // synth: T0 = frame A, T1 = frame B (BGRA8), T2 = projected flows (flow-res), T3 = occlusion cues (flow-res), T4 = static mask.
 // U0 = output (RGBA8). gDim = output size, gDim2 = flow-res size, gF = (t, occl_sigma, edge margin in px, HUD sample rejection 0..1), gI.x = 1: sample the two source frames with the clamped bicubic (sharper), 0: bilinear
+// the largest HUD mask value among the pixels the (bicubic) sample at q really mixes in: its inner 2x2 and one pixel around it
+float hud_near(float2 q) {
+  int x0 = (int)floor(q.x), y0 = (int)floor(q.y);
+  float m = 0.0;
+  for (int k = 0; k < 4; k++) {
+    int x = (k & 1) == 0 ? x0 - 1 : x0 + 2, y = (k & 2) == 0 ? y0 : y0 + 1;
+    m = max(m, T4.Load(int3(clamp(x, 0, gDim.x - 1), clamp(y, 0, gDim.y - 1), 0)).x);
+    int u = (k & 1) == 0 ? x0 : x0 + 1, v = (k & 2) == 0 ? y0 - 1 : y0 + 2;
+    m = max(m, T4.Load(int3(clamp(u, 0, gDim.x - 1), clamp(v, 0, gDim.y - 1), 0)).x);
+    m = max(m, T4.Load(int3(clamp(u, 0, gDim.x - 1), clamp((k & 2) == 0 ? y0 : y0 + 1, 0, gDim.y - 1), 0)).x);
+  }
+  return m;
+}
 void k_synth(int2 p) {
   float4 src = T0.Load(int3(p.x, p.y, 0));
   if (B2[0] != 0) { U0[p] = float4(src.x, src.y, src.z, 1.0); return; }     // scene cut: do not ghost, show the real frame
@@ -517,8 +532,8 @@ void k_synth(int2 p) {
   float wa = (1.0 - t) * exp(-(cc.x * cc.x) / s2) * inb(q0, gDim, gF.z);     // a sample outside the real frame is no information: use the other frame
   float wb = t * exp(-(cc.y * cc.y) / s2) * inb(q1, gDim, gF.z);
   if (gF.w > 0.0) {                                                         // a sample that lands inside the HUD mask is a HUD pixel dragged along by the background flow (a ghost copy): use the other frame
-    wa *= 1.0 - gF.w * T4.Load(int3(clamp((int)floor(q0.x + 0.5), 0, gDim.x - 1), clamp((int)floor(q0.y + 0.5), 0, gDim.y - 1), 0)).x;
-    wb *= 1.0 - gF.w * T4.Load(int3(clamp((int)floor(q1.x + 0.5), 0, gDim.x - 1), clamp((int)floor(q1.y + 0.5), 0, gDim.y - 1), 0)).x;
+    wa *= 1.0 - gF.w * hud_near(q0);
+    wb *= 1.0 - gF.w * hud_near(q1);
   }
   float a = (wa + 1.0e-4 * (1.0 - t)) / (wa + wb + 1.0e-4);
   float sm = T4.Load(int3(p.x, p.y, 0)).x;
