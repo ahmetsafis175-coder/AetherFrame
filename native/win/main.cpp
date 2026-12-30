@@ -38,6 +38,9 @@ void usage() {
       "  --flow PERCENT                     Flow Scale: motion is estimated at this % of the picture size (100, 50, 33, 25, 20). Default: automatic\n"
       "  --perf                             Performance mode (about 20 % fewer GPU passes, slightly less exact at very fast motion)\n"
       "  --static-thr N                     HUD detector tolerance, 0..255 levels (default 0 = exactly identical pixels; try 1-2 if a dithered HUD ghosts)\n"
+      "  --no-hud                           HUD protection off\n"
+      "  --fps-limit <20-1000>              show at most this many frames per second\n"
+      "  --plugin <file.hlsl>               run an effect from the plugins folder on every shown frame\n"
       "  --no-sharp-warp                    sample generated frames with bilinear instead of the sharper bicubic (slightly cheaper, softer)\n"
       "  --no-auto                          do not let the quality controller change Flow Scale / Performance mode while running\n"
       "  --upscale off|nearest|bilinear|bicubic|lanczos|ai   scale the captured game window up to the monitor (use with --capture window)\n"
@@ -112,6 +115,9 @@ int WINAPI WinMain(HINSTANCE inst, HINSTANCE, LPSTR, int) {
     else if (a == "--sharpen") s.sharpen = std::atoi(val().c_str());
     else if (a == "--motion-blur") s.motionBlur = std::atoi(val().c_str());
     else if (a == "--safe") s.safe = true;
+    else if (a == "--no-hud") s.hudProtect = false;
+    else if (a == "--fps-limit") s.fpsLimit = std::atoi(val().c_str());
+    else if (a == "--plugin") s.plugin = val();
     else if (a == "--preset") {                        // shorthand for --perf / --flow; later options still override it
       const std::string v = val();
       if (v == "performance") { s.perf = true; s.flowPercent = 25; }
@@ -149,6 +155,7 @@ int WINAPI WinMain(HINSTANCE inst, HINSTANCE, LPSTR, int) {
   if (s.mult < 2) s.mult = 2;
   if (s.mult > 8) s.mult = 8;
   if (s.targetFps != 0 && (s.targetFps < 20 || s.targetFps > 1000)) { std::fprintf(stderr, "--target-fps must be between 20 and 1000\n"); return 2; }
+  if (s.fpsLimit != 0 && (s.fpsLimit < 20 || s.fpsLimit > 1000)) { std::fprintf(stderr, "--fps-limit must be between 20 and 1000\n"); return 2; }
   if (s.flowPercent != 0 && (s.flowPercent < 10 || s.flowPercent > 100)) { std::fprintf(stderr, "--flow must be between 10 and 100\n"); return 2; }
   if (s.factor < 0 || s.factor > 8) { std::fprintf(stderr, "--factor must be between 1 and 8\n"); return 2; }
   if (s.motionBlur < 0 || s.motionBlur > 100) { std::fprintf(stderr, "--motion-blur must be between 0 and 100\n"); return 2; }

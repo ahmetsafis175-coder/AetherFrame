@@ -156,10 +156,10 @@ void Engine::lkStep(Level& L, const Img& A, const Img& B, const Img& flowIn, con
 void Engine::staticDiff(const Img& f0, const Img& f1) {
   Bind b;
   Params p = dims(staticMask_);
-  p.f[0] = cfg_.staticThr;
+  p.f[0] = cfg_.hudProtect ? cfg_.staticThr : -1.f;       // -1: no difference is small enough, so nothing is ever flagged
   p.f[1] = histValid_ ? 1.f : 0.f;
   p.f[2] = cfg_.staticEdge;
-  p.f[3] = cfg_.staticRidge;
+  p.f[3] = cfg_.hudProtect ? cfg_.staticRidge : 0.f;
   b.t[0] = f0.id; b.t[1] = f1.id; b.t[2] = staticHist_[histCur_].id;
   b.u[0] = staticAux_.id; b.u[1] = staticHist_[1 - histCur_].id;
   go(K::static_diff, b, p);

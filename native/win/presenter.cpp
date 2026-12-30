@@ -19,7 +19,7 @@
 namespace ae {
 
 static const wchar_t* kClass = L"AETHERFRAME_Output";
-static const int kHotQuit = 1, kHotToggle = 2, kHotOsd = 3;
+static const int kHotQuit = 1, kHotToggle = 2, kHotOsd = 3, kHotMultUp = 4, kHotMultDown = 5, kHotHud = 6, kHotLimit = 7;
 
 LRESULT CALLBACK Presenter::wndProc(HWND h, UINT m, WPARAM w, LPARAM l) {
   Presenter* self = (Presenter*)GetWindowLongPtrW(h, GWLP_USERDATA);
@@ -42,6 +42,10 @@ LRESULT Presenter::handle(HWND h, UINT m, WPARAM w, LPARAM l) {
       if ((int)w == kHotQuit) quit_ = true;
       if ((int)w == kHotToggle) toggle_ = true;
       if ((int)w == kHotOsd) osdToggle_ = true;
+      if ((int)w == kHotMultUp) multStep_++;
+      if ((int)w == kHotMultDown) multStep_--;
+      if ((int)w == kHotHud) hudToggle_ = true;
+      if ((int)w == kHotLimit) limitCycle_ = true;
       return 0;
     case WM_NCHITTEST:
       if (mode_ == Mode::Overlay) return HTTRANSPARENT;       // the mouse and keyboard keep going to the game underneath
@@ -118,6 +122,9 @@ bool Presenter::init(ID3D11Device* dev, Mode mode, int w, int h, const RECT& mon
   const BOOL k1 = RegisterHotKey(hwnd_, kHotQuit, MOD_CONTROL | MOD_ALT, VK_F10);
   const BOOL k2 = RegisterHotKey(hwnd_, kHotToggle, MOD_CONTROL | MOD_ALT, VK_F9);
   const BOOL k3 = RegisterHotKey(hwnd_, kHotOsd, MOD_CONTROL | MOD_ALT, VK_F8);
+  struct Live { int id; UINT vk; } const live[] = {{kHotMultUp, VK_PRIOR}, {kHotMultDown, VK_NEXT}, {kHotHud, VK_HOME}, {kHotLimit, VK_END}};
+  for (const Live& k : live)
+    if (!RegisterHotKey(hwnd_, k.id, MOD_CONTROL | MOD_ALT | MOD_NOREPEAT, k.vk)) logf("warning: a live-control hot key is used by another program (virtual key 0x%02X)", k.vk);
   hotkeys_ = true;
   if (!k1 || !k2 || !k3) logf("warning: hot key registration failed (another program uses Ctrl+Alt+F8/F9/F10?); close the output window or press Esc instead");
   logf("output window created: mode %s, %dx%d, tearing %s", mode == Mode::Window ? "window" : (mode == Mode::Overlay ? "overlay" : "fullscreen"), w, h, tearing_ ? "available" : "not available");
@@ -129,7 +136,7 @@ bool Presenter::init(ID3D11Device* dev, Mode mode, int w, int h, const RECT& mon
 Presenter::~Presenter() {
   sc_.reset();                                    // the swap chain must go before its window
   if (hwnd_) {
-    if (hotkeys_) { UnregisterHotKey(hwnd_, kHotQuit); UnregisterHotKey(hwnd_, kHotToggle); UnregisterHotKey(hwnd_, kHotOsd); }
+    if (hotkeys_) { UnregisterHotKey(hwnd_, kHotQuit); UnregisterHotKey(hwnd_, kHotToggle); UnregisterHotKey(hwnd_, kHotOsd); for (int id : {kHotMultUp, kHotMultDown, kHotHud, kHotLimit}) UnregisterHotKey(hwnd_, id); }
     DestroyWindow(hwnd_);
     hwnd_ = nullptr;
   }

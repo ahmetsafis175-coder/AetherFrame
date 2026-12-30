@@ -153,6 +153,22 @@ inline Schedule chooseSchedule(double srcFps, double targetFps, int multiplier) 
   return s;
 }
 
+// FPS limiter: the schedule never shows more than `limit` frames per second (0 = no limit). This limits what AETHERFRAME SHOWS;
+// a program outside the game cannot limit how many frames the game itself renders.
+inline Schedule chooseScheduleLimited(double srcFps, double targetFps, int multiplier, double limit) {
+  const Schedule s = chooseSchedule(srcFps, targetFps, multiplier);
+  if (limit <= 0 || s.outputFps <= limit * 1.01) return s;
+  return chooseSchedule(srcFps, limit, multiplier);      // at or below the source rate this is pass-through: frameDue() then thins real frames
+}
+// pass-through under a limit: true when the next real frame may be shown. `due` keeps the clock between calls.
+inline bool frameDue(double now, double limit, double& due) {
+  if (limit <= 0) return true;
+  const double step = 1.0 / limit;
+  if (now + 0.1 * step < due) return false;
+  due = (now - due > step ? now : due) + step;
+  return true;
+}
+
 // expected extra delay (seconds) of a schedule, not counting GPU processing time
 inline double addedDelay(const Schedule& s, double P, double adaptiveDelay) {
   switch (s.kind) {

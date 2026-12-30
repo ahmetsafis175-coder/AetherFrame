@@ -1,3 +1,4 @@
+#include "update.h"
 #include <cstdint>
 #include <cstdio>
 #include <ostream>
@@ -195,6 +196,36 @@ int runLayoutProfileTest(std::ostream& log) {
   if (normalizeExeName("C:\\Games\\Foo\\Game.EXE") != "game.exe" || normalizeExeName("a/b\\c<d>.exe") != "c_d_.exe" || !normalizeExeName("").empty())
     fail("normalizeExeName");
   if (!profilesFromText("").empty()) fail("empty file");
+
+  // FPS limiter and HUD setting
+  {
+    using pacing::Schedule;
+    Schedule s = pacing::chooseScheduleLimited(40, 0, 4, 0);
+    if (s.kind != Schedule::Fixed || s.n != 4) fail("no limit: the multiplier is used");
+    s = pacing::chooseScheduleLimited(40, 0, 2, 90);
+    if (s.kind != Schedule::Fixed || s.n != 2) fail("a limit above the output changes nothing");
+    s = pacing::chooseScheduleLimited(40, 0, 4, 90);
+    if (s.kind != Schedule::Adaptive || s.outputFps != 90) fail("x4 of 40 fps limited to 90: adaptive at 90");
+    s = pacing::chooseScheduleLimited(30, 0, 4, 60);
+    if (s.kind != Schedule::Fixed || s.n != 2) fail("x4 of 30 fps limited to 60: x2");
+    s = pacing::chooseScheduleLimited(100, 0, 2, 60);
+    if (s.kind != Schedule::Off) fail("source above the limit: nothing generated");
+    s = pacing::chooseScheduleLimited(30, 240, 2, 120);
+    if (s.outputFps > 121) fail("the limit also caps a target");
+    double due = 0;
+    int shown = 0;
+    for (int i = 0; i < 1440; i++) if (pacing::frameDue(10.0 + i / 144.0, 60, due)) shown++;
+    if (shown < 590 || shown > 610) fail("144 fps thinned to 60 fps");
+    GameProfile g; g.hud = false; g.fpsLimit = 5;
+    ProfileMap one; one["g.exe"] = g;
+    const GameProfile r = profilesFromText(profilesToText(one))["g.exe"];
+    if (r.hud || r.fpsLimit != 20) fail("hud and limit survive the profile file, the limit is clamped");
+    if (!profilesFromText("[old.exe]\nmult=3\n")["old.exe"].hud) fail("an old profile keeps HUD protection on");
+  }
+
+  // update check
+  if (releaseTag("{\"url\":\"x\",\"tag_name\": \"v0.1.21\"}") != "0.1.21" || !releaseTag("{}").empty() || !releaseTag("{\"tag_name\":\"<x>\"}").empty()) fail("releaseTag");
+  if (!newerVersion("0.1.21", "0.1.20") || newerVersion("0.1.20", "0.1.20") || !newerVersion("0.1.100", "0.1.99") || newerVersion("0.1.9", "0.1.10")) fail("newerVersion");
 
   // quality controller
   {

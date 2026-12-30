@@ -161,6 +161,7 @@ int main(int argc, char** argv) {
       else if (k == "candLambda") cfg.candLambda = (float)v;
       else if (k == "edgeMargin") cfg.edgeMargin = (float)v;
       else if (k == "staticThr") cfg.staticThr = (float)v;
+      else if (k == "hudProtect") cfg.hudProtect = v != 0;
       else if (k == "ppLevels") cfg.ppLevels = (int)v;
       else throw std::runtime_error("unknown --set key " + k);
     }

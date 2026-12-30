@@ -38,6 +38,7 @@ struct Config {
   float cutThr = 0.18f;                                     // mean abs luminance change that counts as a scene cut
   float validThr = 1e-4f * 0.049787068f;                    // splat-denominator threshold (= 1e-4 * exp(-3))
   int ppLevels = 6;                                         // push-pull pyramid depth
+  bool hudProtect = true;                                   // false = no HUD detection at all: every pixel is interpolated
   bool detectCuts = true;
   bool sharpWarp = true;                                    // generated frames sample the real frames with a clamped bicubic instead of bilinear (sharper; ~+0.4..0.9 dB, clarity 63 -> 78 %, synthetic scenes)
 };

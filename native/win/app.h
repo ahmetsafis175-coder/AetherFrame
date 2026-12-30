@@ -11,6 +11,9 @@
 namespace ae {
 
 struct Settings {
+  bool hudProtect = true;
+  int fpsLimit = 0;                // most frames shown per second, 0 = no limit
+  std::string plugin;              // file name in the plugins folder, "" = none
   int adapter = -1;             // the graphics card that does the work: -1 = automatic (the strongest real card)
   int output = 0;               // the monitor to capture: index in the list of ALL monitors of all cards (--list); with window capture the game's own monitor is used
   int mult = 2;                 // 2..8 output frames per captured frame (used when targetFps == 0)

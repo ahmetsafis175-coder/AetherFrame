@@ -1,3 +1,4 @@
+#include "plugins.h"
 #include "app.h"
 
 #include <windows.h>
@@ -271,6 +272,19 @@ int runSelfTest(const Settings& s, std::ostream& out) {
     rc |= runLayoutProfileTest(log);          // window fit, per-game profile file, quality controller
     rc |= runBudgetTest(log) ? 1 : 0;         // memory budget maths (no GPU involved)
     rc |= runDeviceBudgetTest(be, log);       // ... and on this Direct3D device
+    log << "=== plugins\n";
+    {
+      const Tex in = be.newTex(64, 64, Fmt::RGBA8);
+      std::vector<unsigned> px(64 * 64, 0xFF804020u);
+      be.upload(in, px.data(), 64 * 4);
+      for (const std::string& name : listPlugins()) {
+        Plugin p;
+        std::string pe;
+        if (!p.load(be.device(), name, pe)) { log << "  " << name << ": not loaded: " << pe << "\n"; continue; }
+        const bool ran = p.run(be.context(), be.nativeTex(in)) != be.nativeTex(in);
+        log << "  " << name << (ran ? ": compiled and ran\n" : ": did not run\n");
+      }
+    }
   } catch (const std::exception& e) {
     log << "ERROR: " << e.what() << "\n";
     rc = 1;
@@ -395,11 +409,11 @@ bool writeTextFile(const std::wstring& path, const std::string& text) {
 
 GameProfile profileOf(const Settings& s) {
   GameProfile p;
-  p.mult = s.mult; p.targetFps = s.targetFps; p.flowPercent = s.flowPercent; p.perf = s.perf; p.upscale = s.upscale; p.sharpen = s.sharpen; p.motionBlur = s.motionBlur;
+  p.mult = s.mult; p.targetFps = s.targetFps; p.flowPercent = s.flowPercent; p.perf = s.perf; p.upscale = s.upscale; p.sharpen = s.sharpen; p.motionBlur = s.motionBlur; p.hud = s.hudProtect; p.fpsLimit = s.fpsLimit;
   return sanitizeProfile(p);
 }
 void applyProfile(Settings& s, const GameProfile& p) {
-  s.mult = p.mult; s.targetFps = p.targetFps; s.flowPercent = p.flowPercent; s.perf = p.perf; s.upscale = p.upscale; s.sharpen = p.sharpen; s.motionBlur = p.motionBlur;
+  s.mult = p.mult; s.targetFps = p.targetFps; s.flowPercent = p.flowPercent; s.perf = p.perf; s.upscale = p.upscale; s.sharpen = p.sharpen; s.motionBlur = p.motionBlur; s.hudProtect = p.hud; s.fpsLimit = p.fpsLimit;
   if (p.flowPercent > 0) s.factor = 0;
 }
 
@@ -556,6 +570,7 @@ int runLiveImpl(const Settings& sIn, const std::atomic<bool>& stop, const Logger
     cfg.W = srcW; cfg.H = srcH;
     cfg.flowFactor = governed ? gov.level().factor : baseFactor;
     cfg.detectCuts = !s.noCut;
+    cfg.hudProtect = s.hudProtect;
     cfg.sharpWarp = !s.noSharpWarp;
     cfg.staticThr = s.staticThr;
     cfg.motionBlur = (float)s.motionBlur / 100.f;
@@ -601,6 +616,7 @@ int runLiveImpl(const Settings& sIn, const std::atomic<bool>& stop, const Logger
                 s.targetFps > 0 ? ("target " + std::to_string(s.targetFps) + " fps").c_str() : ("x" + std::to_string(s.mult)).c_str(),
                 s.synthetic ? "window" : s.mode.c_str(), pres.tearing() && !s.vsync ? "on" : "off");
   say(b);
+  say("Ctrl+Alt+PageUp / PageDown changes x2..x8, Ctrl+Alt+Home switches HUD protection, Ctrl+Alt+End changes the FPS limit.");
   say("Ctrl+Alt+F10 quits, Ctrl+Alt+F9 switches generation on/off, Ctrl+Alt+F8 shows/hides the on-screen display.");
 
   HANDLE timer = CreateWaitableTimerExW(nullptr, nullptr, CREATE_WAITABLE_TIMER_HIGH_RESOLUTION, TIMER_ALL_ACCESS);
@@ -614,7 +630,7 @@ int runLiveImpl(const Settings& sIn, const std::atomic<bool>& stop, const Logger
   pacing::PeriodEstimator est;
   pacing::AdaptiveClock clk;
   Schedule sch;                                                                     // target mode: pass through until the source rate is measured
-  if (s.targetFps <= 0) sch = pacing::chooseSchedule(30.0, 0.0, s.mult);                    // fixed multiplier: known at once
+  if (s.targetFps <= 0 && s.fpsLimit <= 0) sch = pacing::chooseSchedule(30.0, 0.0, s.mult);                    // fixed multiplier: known at once
   Schedule::Kind votedKind = sch.kind;
   int votedN = sch.n, votes = 0;
 
@@ -637,14 +653,21 @@ int runLiveImpl(const Settings& sIn, const std::atomic<bool>& stop, const Logger
   unsigned long long realShown = 0, genShown = 0;                                    // totals for the display and the log
   SysMonitor sysmon;
   sysmon.init(adapter.get());
+  Plugin plugin;
+  if (!s.plugin.empty()) {
+    std::string pe;
+    if (plugin.load(be.device(), s.plugin, pe)) say("plugin: " + s.plugin);
+    else say("plugin " + s.plugin + " was not loaded: " + pe);
+  }
+  double limitDue = 0;
   auto present = [&](const Img& im) {
-    if (!pres.present(ctx, be.nativeTex(im.id))) be.checkDevice();
+    if (!pres.present(ctx, plugin.run(ctx, be.nativeTex(im.id)))) be.checkDevice();
     outCount++;
   };
   // shown frames per captured frame: motion blur covers the motion between two SHOWN frames, not between two captured ones
   auto shownPerSource = [&]() -> float {
     if (sch.kind == Schedule::Fixed) return (float)sch.n;
-    if (sch.kind == Schedule::Adaptive && est.ready()) return (float)std::max(1.0, s.targetFps * est.period());
+    if (sch.kind == Schedule::Adaptive && est.ready()) return (float)std::max(1.0, sch.outputFps * est.period());
     return 1.f;
   };
   // side: 0 = no analysed pair for this frame (never blurred), -1 = it is the older frame of the pair, +1 = the newer one
@@ -684,7 +707,7 @@ int runLiveImpl(const Settings& sIn, const std::atomic<bool>& stop, const Logger
     }
     const double Pn = est.ready() ? est.period() : 1.0 / 30;
     const double srcFps = 1.0 / Pn;
-    const double outPer = sch.kind == Schedule::Fixed ? (double)sch.n : (sch.kind == Schedule::Adaptive ? std::max(1.0, s.targetFps / srcFps) : 1.0);
+    const double outPer = sch.kind == Schedule::Fixed ? (double)sch.n : (sch.kind == Schedule::Adaptive ? std::max(1.0, sch.outputFps / srcFps) : 1.0);
     const double blurMs = blurs ? blurSum / blurs : 0.0;  // one pass per shown frame, the captured ones included
     L += blurMs;
     gpuAms = A; gpuSms = R + L + U;                      // = GPU time until the first generated frame is ready
@@ -708,6 +731,45 @@ int runLiveImpl(const Settings& sIn, const std::atomic<bool>& stop, const Logger
   while (pres.pump() && !stop.load()) {
     if (pres.takeToggle()) { bypass = !bypass; pairReady = false; say(bypass ? "generation OFF (real frames only)" : "generation ON"); }
     if (pres.takeOsdToggle()) { osdOn = !osdOn; osd.setVisible(osdOn); }
+    {                                                        // live controls; the change is also saved for this game
+      const int step = pres.takeMultStep();
+      const bool hud = pres.takeHudToggle(), lim = pres.takeLimitCycle();
+      if (step || hud || lim) {
+        if (step) {
+          s.mult = std::min(pacing::kMaxMultiplier, std::max(2, s.mult + step));
+          s.targetFps = 0;
+          say("generation: x" + std::to_string(s.mult));
+        }
+        if (lim) {
+          const int choices[] = {0, 60, 90, 120, 144};
+          int next = 0;
+          for (int c : choices) if (c > s.fpsLimit) { next = c; break; }
+          s.fpsLimit = next;
+          say(next ? "FPS limit: " + std::to_string(next) : std::string("FPS limit: off"));
+        }
+        if (step || lim) {
+          sch = (s.targetFps <= 0 && s.fpsLimit <= 0) || !est.ready()
+                    ? (s.fpsLimit > 0 ? Schedule() : pacing::chooseSchedule(30.0, 0.0, s.mult))
+                    : pacing::chooseScheduleLimited(est.fps(), (double)s.targetFps, s.mult, (double)s.fpsLimit);
+          votes = 0;
+        }
+        if (hud) {
+          s.hudProtect = !s.hudProtect;
+          say(s.hudProtect ? "HUD protection ON" : "HUD protection OFF");
+          build();                                           // the mask history must start clean
+          havePrev = false;
+        }
+        pairReady = false; nextTick = 0;
+        if (s.profiles && haveGame && !gw.exe.empty()) {
+          const std::wstring path = dataDirW() + L"\\profiles.ini";
+          ProfileMap pm = profilesFromText(readTextFile(path));
+          GameProfile p = pm.count(gw.exe) ? pm[gw.exe] : profileOf(s);
+          p.mult = s.mult; p.targetFps = s.targetFps; p.hud = s.hudProtect; p.fpsLimit = s.fpsLimit;
+          pm[gw.exe] = sanitizeProfile(p);
+          if (!writeTextFile(path, profilesToText(pm))) say("could not write profiles.ini");
+        }
+      }
+    }
     const Schedule::Kind kind = bypass ? Schedule::Off : sch.kind;
 
     // the game window: follow it when it moves, stop when it closes, wait while it is minimised
@@ -791,7 +853,7 @@ int runLiveImpl(const Settings& sIn, const std::atomic<bool>& stop, const Logger
       if (gap) { pairReady = false; nextTick = 0; if (pl.eng) pl.eng->resetStaticHistory(); }   // no predecessor pair for the HUD mask
 
       if (!havePrev || kind == Schedule::Off || gap) {
-        showReal(pl.slot[cur], 0);
+        if (pacing::frameDue((double)qpcNow() / freq, (double)s.fpsLimit, limitDue)) showReal(pl.slot[cur], 0);
         havePrev = true;
         cur = 1 - cur;
         pairReady = false;
@@ -828,7 +890,7 @@ int runLiveImpl(const Settings& sIn, const std::atomic<bool>& stop, const Logger
 
     // ---- adaptive output clock: one tick per 1/target second ---------------------------------------------------------------------------
     if (kind == Schedule::Adaptive && pairReady && clk.ready()) {
-      const long long Qt = (long long)(freq / (double)s.targetFps);
+      const long long Qt = (long long)(freq / std::max(1.0, sch.outputFps));
       long long now = qpcNow();
       if (nextTick == 0 || now - nextTick > 3 * Qt) nextTick = now;                 // first tick, or resynchronise after a stall
       const Img& older = pl.slot[cur];                                              // `cur` was flipped after the capture: it holds the older frame
@@ -866,8 +928,8 @@ int runLiveImpl(const Settings& sIn, const std::atomic<bool>& stop, const Logger
       std::swprintf(title, 128, L"AETHERFRAME  %.0f -> %.0f fps", srcFps, outFps);
       pres.setTitle(title);
 
-      if (s.targetFps > 0 && est.ready()) {
-        const Schedule want = pacing::chooseSchedule(est.fps(), (double)s.targetFps, s.mult);
+      if ((s.targetFps > 0 || s.fpsLimit > 0) && est.ready()) {
+        const Schedule want = pacing::chooseScheduleLimited(est.fps(), (double)s.targetFps, s.mult, (double)s.fpsLimit);
         if (want.kind == sch.kind && (want.kind != Schedule::Fixed || want.n == sch.n)) {
           votes = 0;
         } else {
@@ -875,9 +937,9 @@ int runLiveImpl(const Settings& sIn, const std::atomic<bool>& stop, const Logger
           else { votedKind = want.kind; votedN = want.n; votes = 1; }
           if (votes >= 2 || sch.kind == Schedule::Off) {              // two seconds in a row (or the very first decision)
             sch = want; votes = 0; pairReady = false; nextTick = 0;
-            logf("schedule: %s (source %.1f fps, target %d fps)", sch.kind == Schedule::Fixed ? "fixed multiplier" : (sch.kind == Schedule::Adaptive ? "adaptive" : "pass-through"), est.fps(), s.targetFps);
-            if (sch.kind == Schedule::Fixed) { std::snprintf(t, sizeof t, "target %d fps from %.0f fps: using x%d (lowest delay)", s.targetFps, est.fps(), sch.n); say(t); }
-            else if (sch.kind == Schedule::Adaptive) { std::snprintf(t, sizeof t, "target %d fps from %.0f fps: adaptive pacing (about one source frame of extra delay)", s.targetFps, est.fps()); say(t); }
+            logf("schedule: %s (source %.1f fps, target %d fps)", sch.kind == Schedule::Fixed ? "fixed multiplier" : (sch.kind == Schedule::Adaptive ? "adaptive" : "pass-through"), est.fps(), (int)(sch.outputFps + 0.5));
+            if (sch.kind == Schedule::Fixed) { std::snprintf(t, sizeof t, "%d fps from %.0f fps: using x%d (lowest delay)", (int)(sch.outputFps + 0.5), est.fps(), sch.n); say(t); }
+            else if (sch.kind == Schedule::Adaptive) { std::snprintf(t, sizeof t, "%d fps from %.0f fps: adaptive pacing (about one source frame of extra delay)", (int)(sch.outputFps + 0.5), est.fps()); say(t); }
             else say("the game already runs at or above the target: generation is not needed");
           }
         }
@@ -908,6 +970,9 @@ int runLiveImpl(const Settings& sIn, const std::atomic<bool>& stop, const Logger
         std::swprintf(w, 200, L"\nframes: %llu real, %llu generated", realShown, genShown);
         o += w;
         if (srcFps > 0) { std::swprintf(w, 200, L"\nframe time %.1f ms -> %.1f ms", 1000.0 / srcFps, outFps > 0 ? 1000.0 / outFps : 0.0); o += w; }
+        std::swprintf(w, 200, L"\nHUD protection %ls, limit %ls", s.hudProtect ? L"on" : L"off", s.fpsLimit ? std::to_wstring(s.fpsLimit).c_str() : L"off");
+        o += w;
+        o += L"\nCtrl+Alt: PgUp/PgDn xN, Home HUD, End limit";
         o += L"\n";
         o += std::wstring(sysLine.begin(), sysLine.end());          // ASCII only
         RECT anchor;

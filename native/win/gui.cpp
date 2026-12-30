@@ -12,6 +12,9 @@
 
 #include "app.h"
 #include "log.h"
+#include "plugins.h"
+#include "support.h"
+#include "../engine/update.h"
 
 #ifdef _MSC_VER
 #pragma comment(linker, "\"/manifestdependency:type='win32' name='Microsoft.Windows.Common-Controls' version='6.0.0.0' processorArchitecture='*' publicKeyToken='6595b64144ccf1df' language='*'\"")
@@ -21,7 +24,8 @@ namespace {
 
 enum { ID_MODE = 101, ID_GEN, ID_FLOW, ID_UPS, ID_SHARP, ID_GPU, ID_MON, ID_PERF, ID_CAPWIN, ID_PROFILE, ID_OSD, ID_VSYNC, ID_START, ID_STOP, ID_TEST, ID_TESTDISP,
        ID_OPENLOG, ID_LANG, ID_LOG, ID_TITLE, ID_SUB, ID_HINT, ID_DELAY, ID_LBL_MODE, ID_LBL_GEN, ID_LBL_FLOW, ID_LBL_UPS, ID_LBL_SHARP, ID_LBL_GPU, ID_LBL_MON,
-       ID_BLUR, ID_PRESET, ID_LBL_BLUR, ID_LBL_PRESET };
+       ID_BLUR, ID_PRESET, ID_LBL_BLUR, ID_LBL_PRESET,
+       ID_LIMIT, ID_PLUGIN, ID_LBL_LIMIT, ID_LBL_PLUGIN, ID_HUD, ID_PROFILES, ID_REPORT, ID_UPDATE };
 const UINT WM_APP_LOG = WM_APP + 1, WM_APP_DONE = WM_APP + 2;
 
 // generation choices: 0..5 = fixed multipliers, 6..12 = target frame rates
@@ -30,19 +34,21 @@ const int kTargets[7] = {60, 72, 90, 120, 144, 165, 240};
 const int kFlows[6] = {0, 100, 50, 33, 25, 20};       // 0 = automatic
 const int kSharps[5] = {0, 15, 30, 50, 80};
 const int kBlurs[4] = {0, 25, 50, 100};
+const int kLimits[6] = {0, 30, 60, 90, 120, 144};
 const int kHotkeyScale = 1;                                   // Ctrl+Alt+F7: start / stop scaling the game that is in front, with no countdown
 
 struct Text {
   const wchar_t *sub, *mode, *modes[3], *gen, *gens[13], *flow, *flows[6], *ups, *upss[6], *sharp, *sharps[5], *gpu, *mon, *perf, *capwin, *profile, *osd, *vsync, *start,
       *stop, *testGpu, *testDisp, *openLog, *lang, *hint, *started, *testing, *testingDisp, *idle, *delayFixed, *delayTarget, *needWindow, *gpuAuto,
-      *blur, *blurs[4], *preset, *presets[4];
+      *blur, *blurs[4], *preset, *presets[4], *limit, *noLimit, *plugin, *noPlugin, *hud, *profiles, *report, *update, *reportDone, *noProfiles, *checking,
+      *upToDate, *newer, *localBuild;
 };
 const Text kAr = {
     L"مضاعفة إطارات الألعاب — برنامج مستقل",
     L"طريقة العرض", {L"نافذة", L"ملء الشاشة (بلا حواف)", L"طبقة فوق اللعبة"},
     L"توليد الإطارات", {L"×2", L"×3", L"×4", L"×5", L"×6", L"×8", L"هدف 60 إطار/ث", L"هدف 72", L"هدف 90", L"هدف 120", L"هدف 144", L"هدف 165", L"هدف 240"},
     L"Flow Scale (دقة الحركة)", {L"تلقائي (موصى به)", L"100%", L"50%", L"33%", L"25%", L"20%"},
-    L"رفع الدقة", {L"بدون", L"أقرب نقطة (Nearest)", L"ثنائي الخطية", L"ثلاثي (Bicubic)", L"Lanczos (الأفضل)", L"AI متعلَّم (أوضح)"},
+    L"رفع الدقة", {L"بدون", L"أقرب نقطة (Nearest)", L"ثنائي الخطية", L"ثلاثي (Bicubic)", L"Lanczos (الأفضل)", L"AI شبكة عصبية (أوضح)"},
     L"الحدّة", {L"بدون", L"خفيفة", L"متوسطة", L"قوية", L"قوية جداً"},
     L"كرت الشاشة", L"الشاشة", L"وضع الأداء (أسرع، أقل دقة قليلاً)", L"التقاط نافذة اللعبة فقط (اضغط على اللعبة بعد العدّ التنازلي)", L"تذكّر إعدادات كل لعبة",
     L"عرض المعلومات على الشاشة (FPS والتأخير)", L"مزامنة عمودية (VSync)", L"ابدأ", L"إيقاف", L"اختبر كرت الشاشة", L"اختبر العرض (بلا لعبة)", L"افتح مجلد السجل", L"English",
@@ -54,7 +60,10 @@ const Text kAr = {
     L"التأخير الإضافي المتوقع: نحو إطار واحد من اللعبة (25 ms عند 40 إطار/ث). إذا كان الهدف من مضاعفات سرعة اللعبة يُستخدم الجدول الأقل تأخيراً تلقائياً.",
     L"رفع الدقة يحتاج التقاط نافذة اللعبة؛ تم تفعيل ذلك.",
     L"تلقائي (أقوى كرت — موصى به)",
-    L"ضبابية الحركة", {L"بدون", L"خفيفة", L"متوسطة", L"قوية"}, L"وضع سريع", {L"مخصص", L"أداء", L"متوازن", L"جودة"}};
+    L"ضبابية الحركة", {L"بدون", L"خفيفة", L"متوسطة", L"قوية"}, L"وضع سريع", {L"مخصص", L"أداء", L"متوازن", L"جودة"},
+    L"محدد FPS (للعرض)", L"بدون", L"إضافة (Plugin)", L"بدون", L"حماية واجهة اللعبة (HUD)", L"بروفايلات الألعاب", L"تقرير أخطاء", L"فحص التحديثات",
+    L"حُفظ التقرير وفُتح. أرسله عند أي مشكلة.", L"لا توجد بروفايلات بعد. فعّل «تذكّر إعدادات كل لعبة» وشغّل لعبة.", L"جارٍ فحص التحديثات…", L"لديك آخر إصدار: ",
+    L"يوجد إصدار أحدث، فُتحت صفحة التنزيل: ", L"نسخة محلية بلا رقم إصدار. آخر إصدار منشور: "};
 const Text kEn = {
     L"Game frame generation — standalone",
     L"Display mode", {L"Window", L"Borderless full screen", L"Overlay on top of the game"},
@@ -73,7 +82,10 @@ const Text kEn = {
     L"Expected extra delay: about one game frame (25 ms at 40 fps). If the target is a whole multiple of the game's frame rate the lower-delay fixed schedule is used automatically.",
     L"Upscaling needs the game window to be captured; that option was switched on.",
     L"Automatic (strongest card, recommended)",
-    L"Motion blur", {L"Off", L"Light", L"Medium", L"Strong"}, L"Preset", {L"Custom", L"Performance", L"Balanced", L"Quality"}};
+    L"Motion blur", {L"Off", L"Light", L"Medium", L"Strong"}, L"Preset", {L"Custom", L"Performance", L"Balanced", L"Quality"},
+    L"FPS limit (shown)", L"Off", L"Plugin effect", L"None", L"HUD protection", L"Game profiles", L"Error report", L"Check for updates",
+    L"The report was saved and opened. Send it when something goes wrong.", L"No profiles yet. Switch on “Remember settings per game” and start a game.", L"Checking for updates...",
+    L"You have the newest version: ", L"A newer version exists, the download page was opened: ", L"Local build without a version number. Newest release: "};
 
 struct App {
   HWND wnd = nullptr;
@@ -143,6 +155,21 @@ void fillMonitors() {
   SendMessageW(c, CB_SETCURSEL, 0, 0);
 }
 
+std::vector<std::string> g_plugins;
+void fillLimitsAndPlugins() {
+  const Text& t = T();
+  const int lim = selOf(ID_LIMIT), plg = selOf(ID_PLUGIN);
+  const std::wstring n[6] = {t.noLimit, L"30", L"60", L"90", L"120", L"144"};
+  const wchar_t* items[6];
+  for (int i = 0; i < 6; i++) items[i] = n[i].c_str();
+  fillCombo(ID_LIMIT, items, 6, lim);
+  HWND c = C(ID_PLUGIN);
+  SendMessageW(c, CB_RESETCONTENT, 0, 0);
+  SendMessageW(c, CB_ADDSTRING, 0, (LPARAM)t.noPlugin);
+  for (const std::string& p : g_plugins) SendMessageW(c, CB_ADDSTRING, 0, (LPARAM)widen(p).c_str());
+  SendMessageW(c, CB_SETCURSEL, (WPARAM)(plg <= (int)g_plugins.size() ? plg : 0), 0);
+}
+
 void updateDelayInfo() {
   const Text& t = T();
   const int gsel = selOf(ID_GEN);
@@ -171,6 +198,13 @@ void applyLanguage() {
   SetWindowTextW(C(ID_LBL_BLUR), t.blur);
   SetWindowTextW(C(ID_LBL_PRESET), t.preset);
   SetWindowTextW(C(ID_PERF), t.perf);
+  SetWindowTextW(C(ID_LBL_LIMIT), t.limit);
+  SetWindowTextW(C(ID_LBL_PLUGIN), t.plugin);
+  SetWindowTextW(C(ID_HUD), t.hud);
+  SetWindowTextW(C(ID_PROFILES), t.profiles);
+  SetWindowTextW(C(ID_REPORT), t.report);
+  SetWindowTextW(C(ID_UPDATE), t.update);
+  fillLimitsAndPlugins();
   SetWindowTextW(C(ID_CAPWIN), t.capwin);
   SetWindowTextW(C(ID_PROFILE), t.profile);
   SetWindowTextW(C(ID_OSD), t.osd);
@@ -228,6 +262,10 @@ void saveSettings() {
   putInt(L"profile", checked(ID_PROFILE) ? 1 : 0);
   putInt(L"osd", checked(ID_OSD) ? 1 : 0);
   putInt(L"vsync", checked(ID_VSYNC) ? 1 : 0);
+  putInt(L"limit", selOf(ID_LIMIT));
+  putInt(L"hud", checked(ID_HUD) ? 1 : 0);
+  const int ps = selOf(ID_PLUGIN) - 1;
+  WritePrivateProfileStringW(kSec, L"plugin", ps >= 0 && ps < (int)g_plugins.size() ? widen(g_plugins[(size_t)ps]).c_str() : L"", iniPath().c_str());
 }
 
 void loadSettings() {
@@ -246,6 +284,11 @@ void loadSettings() {
   setChecked(ID_PROFILE, getInt(L"profile", 0) != 0);
   setChecked(ID_OSD, getInt(L"osd", 1) != 0);
   setChecked(ID_VSYNC, getInt(L"vsync", 0) != 0);
+  setSel(ID_LIMIT, getInt(L"limit", 0));
+  setChecked(ID_HUD, getInt(L"hud", 1) != 0);
+  wchar_t name[260] = L"";
+  GetPrivateProfileStringW(kSec, L"plugin", L"", name, 260, iniPath().c_str());
+  for (size_t i = 0; i < g_plugins.size(); i++) if (widen(g_plugins[i]) == name) setSel(ID_PLUGIN, (int)i + 1);
   updateDelayInfo();
 }
 
@@ -272,7 +315,7 @@ void setBusy(bool b) {
   EnableWindow(C(ID_TEST), !b);
   EnableWindow(C(ID_TESTDISP), !b);
   EnableWindow(C(ID_STOP), b);
-  for (int id : {ID_MODE, ID_PRESET, ID_BLUR, ID_GEN, ID_FLOW, ID_UPS, ID_SHARP, ID_GPU, ID_MON, ID_PERF, ID_CAPWIN, ID_PROFILE, ID_OSD, ID_VSYNC}) EnableWindow(C(id), !b);
+  for (int id : {ID_MODE, ID_PRESET, ID_BLUR, ID_GEN, ID_FLOW, ID_UPS, ID_SHARP, ID_GPU, ID_MON, ID_PERF, ID_CAPWIN, ID_PROFILE, ID_OSD, ID_VSYNC, ID_LIMIT, ID_PLUGIN, ID_HUD}) EnableWindow(C(id), !b);
 }
 
 ae::Settings collect() {
@@ -294,6 +337,10 @@ ae::Settings collect() {
   const int m = selOf(ID_MODE);
   s.mode = m == 1 ? "fullscreen" : (m == 2 ? "overlay" : "window");
   s.vsync = checked(ID_VSYNC);
+  s.fpsLimit = kLimits[selOf(ID_LIMIT) < 6 ? selOf(ID_LIMIT) : 0];
+  s.hudProtect = checked(ID_HUD);
+  const int ps = selOf(ID_PLUGIN) - 1;
+  if (ps >= 0 && ps < (int)g_plugins.size()) s.plugin = g_plugins[(size_t)ps];
   // memory budget: no controls in the window yet; edit these keys in settings.ini
   s.vram.percent = getInt(L"vram_percent", s.vram.percent);
   s.vram.capMB = getInt(L"vram_cap_mb", s.vram.capMB);
@@ -370,6 +417,43 @@ void onOpenLog() {
   ShellExecuteW(g.wnd, L"open", ae::dataDirW().c_str(), nullptr, nullptr, SW_SHOWNORMAL);
 }
 
+void onProfiles() {
+  const std::wstring p = ae::dataDirW() + L"\\profiles.ini";
+  if (GetFileAttributesW(p.c_str()) == INVALID_FILE_ATTRIBUTES) { appendLog(T().noProfiles); return; }
+  ShellExecuteW(g.wnd, L"open", L"notepad.exe", (L"\"" + p + L"\"").c_str(), nullptr, SW_SHOWNORMAL);
+}
+
+void onReport() {
+  const std::wstring p = ae::writeReport();
+  if (p.empty()) return;
+  appendLog(T().reportDone);
+  ShellExecuteW(g.wnd, L"open", L"notepad.exe", (L"\"" + p + L"\"").c_str(), nullptr, SW_SHOWNORMAL);
+}
+
+// only on request: the program never goes online by itself
+void onUpdate() {
+  if (g.busy) return;
+  joinWorker();
+  setBusy(true);
+  EnableWindow(C(ID_STOP), FALSE);
+  appendLog(T().checking);
+  const Text* t = &T();
+  g.worker = std::thread([t]() {
+    std::string v, err;
+    int rc = 0;
+    if (!ae::latestRelease(v, err)) post(err);
+    else {
+      const std::string mine = ae::appVersion();
+      std::wstring line;
+      if (mine == "dev") line = t->localBuild;
+      else if (ae::newerVersion(v, mine)) { line = t->newer; rc = 2; }
+      else line = t->upToDate;
+      PostMessageW(g.wnd, WM_APP_LOG, 0, (LPARAM) new std::wstring(line + widen(v)));
+    }
+    PostMessageW(g.wnd, WM_APP_DONE, (WPARAM)rc, 2);
+  });
+}
+
 LRESULT CALLBACK proc(HWND h, UINT m, WPARAM w, LPARAM l) {
   switch (m) {
     case WM_CREATE: {
@@ -379,10 +463,11 @@ LRESULT CALLBACK proc(HWND h, UINT m, WPARAM w, LPARAM l) {
       make(L"STATIC", L"AETHERFRAME", 0, 20, 10, 330, 38, ID_TITLE);
       make(L"STATIC", L"", 0, 20, 48, 560, 22, ID_SUB);
       make(L"BUTTON", L"", BS_PUSHBUTTON, 620, 14, 80, 28, ID_LANG);
-      const int y0 = 84, dy = 32, lx = 20, cx = 165, cw = 215, rx = 405, rw = 295;
-      struct Row { int lbl, ctl; } rows[9] = {{ID_LBL_MODE, ID_MODE}, {ID_LBL_PRESET, ID_PRESET}, {ID_LBL_GEN, ID_GEN}, {ID_LBL_FLOW, ID_FLOW}, {ID_LBL_UPS, ID_UPS},
-                                              {ID_LBL_SHARP, ID_SHARP}, {ID_LBL_BLUR, ID_BLUR}, {ID_LBL_GPU, ID_GPU}, {ID_LBL_MON, ID_MON}};
-      for (int i = 0; i < 9; i++) {
+      const int y0 = 84, dy = 30, lx = 20, cx = 165, cw = 215, rx = 405, rw = 295;
+      struct Row { int lbl, ctl; } rows[11] = {{ID_LBL_MODE, ID_MODE}, {ID_LBL_PRESET, ID_PRESET}, {ID_LBL_GEN, ID_GEN}, {ID_LBL_FLOW, ID_FLOW}, {ID_LBL_UPS, ID_UPS},
+                                              {ID_LBL_SHARP, ID_SHARP}, {ID_LBL_BLUR, ID_BLUR}, {ID_LBL_GPU, ID_GPU}, {ID_LBL_MON, ID_MON},
+                                              {ID_LBL_LIMIT, ID_LIMIT}, {ID_LBL_PLUGIN, ID_PLUGIN}};
+      for (int i = 0; i < 11; i++) {
         make(L"STATIC", L"", 0, lx, y0 + i * dy + 4, 140, 22, rows[i].lbl);
         make(L"COMBOBOX", L"", CBS_DROPDOWNLIST | WS_VSCROLL | WS_TABSTOP, cx, y0 + i * dy, cw, 240, rows[i].ctl);
       }
@@ -391,17 +476,22 @@ LRESULT CALLBACK proc(HWND h, UINT m, WPARAM w, LPARAM l) {
       make(L"BUTTON", L"", BS_AUTOCHECKBOX | WS_TABSTOP, rx, y0 + 2 * dy + 12, rw, 24, ID_PROFILE);
       make(L"BUTTON", L"", BS_AUTOCHECKBOX | WS_TABSTOP, rx, y0 + 3 * dy + 12, rw, 24, ID_OSD);
       make(L"BUTTON", L"", BS_AUTOCHECKBOX | WS_TABSTOP, rx, y0 + 4 * dy + 12, rw, 24, ID_VSYNC);
-      make(L"STATIC", L"", 0, rx, y0 + 5 * dy + 8, rw, 70, ID_DELAY);
-      const int yb = y0 + 9 * dy + 8, yb2 = yb + 42;
+      make(L"BUTTON", L"", BS_AUTOCHECKBOX | WS_TABSTOP, rx, y0 + 5 * dy + 12, rw, 24, ID_HUD);
+      make(L"STATIC", L"", 0, rx, y0 + 6 * dy + 12, rw, 90, ID_DELAY);
+      const int yb = y0 + 11 * dy + 6, yb2 = yb + 42;
       make(L"BUTTON", L"", BS_DEFPUSHBUTTON | WS_TABSTOP, 20, yb, 140, 34, ID_START);
       make(L"BUTTON", L"", BS_PUSHBUTTON | WS_TABSTOP, 170, yb, 100, 34, ID_STOP);
       make(L"BUTTON", L"", BS_PUSHBUTTON | WS_TABSTOP, 280, yb, 200, 34, ID_TEST);
       make(L"BUTTON", L"", BS_PUSHBUTTON | WS_TABSTOP, 490, yb, 210, 34, ID_TESTDISP);
-      make(L"BUTTON", L"", BS_PUSHBUTTON | WS_TABSTOP, 20, yb2, 220, 34, ID_OPENLOG);
-      make(L"EDIT", L"", ES_MULTILINE | ES_READONLY | WS_VSCROLL | ES_AUTOVSCROLL | WS_BORDER, 20, yb2 + 42, 680, 80, ID_LOG);
-      make(L"STATIC", L"", 0, 20, yb2 + 42 + 80 + 6, 680, 62, ID_HINT);
+      make(L"BUTTON", L"", BS_PUSHBUTTON | WS_TABSTOP, 20, yb2, 165, 34, ID_OPENLOG);
+      make(L"BUTTON", L"", BS_PUSHBUTTON | WS_TABSTOP, 192, yb2, 165, 34, ID_PROFILES);
+      make(L"BUTTON", L"", BS_PUSHBUTTON | WS_TABSTOP, 364, yb2, 165, 34, ID_REPORT);
+      make(L"BUTTON", L"", BS_PUSHBUTTON | WS_TABSTOP, 536, yb2, 164, 34, ID_UPDATE);
+      make(L"EDIT", L"", ES_MULTILINE | ES_READONLY | WS_VSCROLL | ES_AUTOVSCROLL | WS_BORDER, 20, yb2 + 42, 680, 64, ID_LOG);
+      make(L"STATIC", L"", 0, 20, yb2 + 42 + 64 + 6, 680, 62, ID_HINT);
 
       g.adapters = ae::listAdapters();
+      g_plugins = ae::listPlugins();
       g.monitors = ae::listMonitors();
       HWND gpu = C(ID_GPU);
       SendMessageW(gpu, CB_ADDSTRING, 0, (LPARAM)T().gpuAuto);                      // item 0: the program picks the strongest card
@@ -426,6 +516,9 @@ LRESULT CALLBACK proc(HWND h, UINT m, WPARAM w, LPARAM l) {
       else if (id == ID_TEST) onTest();
       else if (id == ID_TESTDISP) startLive(true);
       else if (id == ID_OPENLOG) onOpenLog();
+      else if (id == ID_PROFILES) onProfiles();
+      else if (id == ID_REPORT) onReport();
+      else if (id == ID_UPDATE) onUpdate();
       else if (id == ID_GEN && code == CBN_SELCHANGE) updateDelayInfo();
       else if (id == ID_PRESET && code == CBN_SELCHANGE) applyPreset();
       else if ((id == ID_FLOW && code == CBN_SELCHANGE) || (id == ID_PERF && code == BN_CLICKED)) setSel(ID_PRESET, 0);   // now "Custom"
@@ -439,6 +532,10 @@ LRESULT CALLBACK proc(HWND h, UINT m, WPARAM w, LPARAM l) {
     case WM_APP_DONE:
       joinWorker();
       setBusy(false);
+      if (l == 2) {                                        // the update check
+        if (w == 2) ShellExecuteW(h, L"open", ae::kReleasesUrl, nullptr, nullptr, SW_SHOWNORMAL);
+        return 0;
+      }
       if (!g.hotkeyRun) ShowWindow(h, SW_RESTORE);      // after a hotkey start the window stayed where it was: do not pull it in front of the game
       g.hotkeyRun = false;
       appendLog(T().idle);
@@ -476,7 +573,7 @@ int runGui(HINSTANCE inst) {
   RegisterClassExW(&wc);
 
   const DWORD style = WS_OVERLAPPED | WS_CAPTION | WS_SYSMENU | WS_MINIMIZEBOX;
-  RECT r = {0, 0, S(720), S(632)};
+  RECT r = {0, 0, S(720), S(660)};
   AdjustWindowRect(&r, style, FALSE);
   const int w = r.right - r.left, hgt = r.bottom - r.top;
   const int x = (GetSystemMetrics(SM_CXSCREEN) - w) / 2, y = (GetSystemMetrics(SM_CYSCREEN) - hgt) / 2;

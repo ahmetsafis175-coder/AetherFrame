@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.1.21
+- FPS limiter for the frames AETHERFRAME shows (window, `--fps-limit`). It cannot limit how many frames the game renders.
+- HUD protection can be switched off (window, `--no-hud`); HUD and limit are saved in the per-game profile.
+- Live controls: Ctrl+Alt+PageUp/PageDown (x2..x8), Home (HUD protection), End (FPS limit); saved for the game and listed on the on-screen display.
+- Plugins: one HLSL effect on every shown frame, from `%LOCALAPPDATA%\AETHERFRAME\plugins` (three examples are created there).
+- Buttons: open the game profiles, make an error report, check for updates (goes online only when pressed).
+- Not run on a real GPU or in a game.
+
 ## 0.1.20
 - AI upscaling is now a small neural network (5 layers, 16 features) instead of the 216 learned filters. x2 PSNR on pictures not
   used for training, CPU build: text 26.9 -> 30.8 dB, shapes 29.5 -> 32.5, game-like 37.7 -> 39.5, photos 39.5 -> 39.4.

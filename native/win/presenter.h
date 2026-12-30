@@ -28,6 +28,10 @@ class Presenter {
   void setTitle(const std::wstring& t);
   bool takeToggle() { bool t = toggle_; toggle_ = false; return t; }     // Ctrl+Alt+F9 pressed since the last call
   bool takeOsdToggle() { bool t = osdToggle_; osdToggle_ = false; return t; }   // Ctrl+Alt+F8: show / hide the on-screen display
+  // live controls, Ctrl+Alt+ PageUp / PageDown / Home / End
+  int takeMultStep() { int v = multStep_; multStep_ = 0; return v; }
+  bool takeHudToggle() { bool t = hudToggle_; hudToggle_ = false; return t; }
+  bool takeLimitCycle() { bool t = limitCycle_; limitCycle_ = false; return t; }
   bool clientRectOnScreen(RECT& r) const;        // where the picture is on the desktop (for placing the on-screen display)
   bool tearing() const { return tearing_; }
   HWND hwnd() const { return hwnd_; }
@@ -40,6 +44,8 @@ class Presenter {
   Mode mode_ = Mode::Window;
   ComPtr<IDXGISwapChain1> sc_;
   bool vsync_ = false, tearing_ = false, quit_ = false, toggle_ = false, osdToggle_ = false, hotkeys_ = false;
+  bool hudToggle_ = false, limitCycle_ = false;
+  int multStep_ = 0;
   HRESULT hr_ = S_OK;
 };
 

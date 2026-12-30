@@ -14,12 +14,15 @@ if(WIN32)
     ${CMAKE_SOURCE_DIR}/shaders/aether_ai.hlsl
     ${CMAKE_SOURCE_DIR}/shaders/aether_tables.hlsli)
   add_executable(aetherframe WIN32
-    win/main.cpp win/gui.cpp win/app.cpp win/d3d11_backend.cpp win/capture_dxgi.cpp win/presenter.cpp win/osd.cpp win/log.cpp win/sysmon.cpp
+    win/main.cpp win/gui.cpp win/app.cpp win/d3d11_backend.cpp win/capture_dxgi.cpp win/presenter.cpp win/osd.cpp win/log.cpp win/sysmon.cpp win/plugins.cpp win/support.cpp
     win/aetherframe.rc
     ${ENGINE_SRC} ${CMAKE_BINARY_DIR}/embedded_shaders.cpp)
   set_target_properties(aetherframe PROPERTIES OUTPUT_NAME AETHERFRAME)
   target_include_directories(aetherframe PRIVATE win)
-  target_link_libraries(aetherframe PRIVATE d3d11 dxgi user32 gdi32 shell32)
+  target_link_libraries(aetherframe PRIVATE d3d11 dxgi user32 gdi32 shell32 winhttp)
+  if(DEFINED ENV{AE_VERSION})
+    target_compile_definitions(aetherframe PRIVATE AE_VERSION_STR="$ENV{AE_VERSION}")
+  endif()
   target_compile_definitions(aetherframe PRIVATE NOMINMAX WIN32_LEAN_AND_MEAN UNICODE _UNICODE)
   if(MSVC)
     target_compile_options(aetherframe PRIVATE /W3 /utf-8)
