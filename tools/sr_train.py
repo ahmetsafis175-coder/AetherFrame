@@ -190,7 +190,18 @@ def build_pool(n_text, n_shape, n_scene, seed=1, real=""):
     return pool
 
 
-def batch(pool, rng, n, P):
+def degrade(a, rng):
+    """A captured game picture is not always clean: sensor-like noise, film grain, video-style compression."""
+    r = rng.random()
+    if r < 0.07:
+        a = a + np.random.normal(0, rng.uniform(1.0, 6.0), a.shape).astype(np.float32)
+    elif r < 0.14:
+        enc = cv2.imencode(".jpg", np.clip(a + 0.5, 0, 255).astype(np.uint8), [cv2.IMWRITE_JPEG_QUALITY, rng.randint(45, 90)])[1]
+        a = cv2.imdecode(enc, cv2.IMREAD_GRAYSCALE).astype(np.float32)
+    return np.clip(a, 0, 255).astype(np.float32)
+
+
+def batch(pool, rng, n, P, dirty=False):
     xs, ys = [], []
     while len(xs) < n:
         hr, lrs = pool[rng.randrange(len(pool))]
@@ -206,6 +217,8 @@ def batch(pool, rng, n, P):
             a, b = a[::-1], b[::-1]
         if k & 4:
             a, b = a.T, b.T
+        if dirty:
+            a = degrade(np.ascontiguousarray(a), rng)        # the target stays clean
         xs.append(np.ascontiguousarray(a)); ys.append(np.ascontiguousarray(b))
     return torch.from_numpy(np.stack(xs))[:, None] / 255.0, torch.from_numpy(np.stack(ys))[:, None] / 255.0
 
@@ -265,6 +278,7 @@ def main():
     ap.add_argument("--batch", type=int, default=32)
     ap.add_argument("--patch", type=int, default=32)
     ap.add_argument("--threads", type=int, default=1)
+    ap.add_argument("--degrade", action="store_true", help="also train on noisy and compressed input")
     ap.add_argument("--resume", default="", help="continue from a saved checkpoint")
     ap.add_argument("--real-hr", default="", help="folder of your own sharp screenshots")
     ap.add_argument("--ckpt", default="/tmp/sr/net.pt")
@@ -283,7 +297,7 @@ def main():
     sch = torch.optim.lr_scheduler.OneCycleLR(opt, peak, total_steps=a.iters, pct_start=0.05)
     acc = 0
     for it in range(a.iters):
-        x, y = batch(pool, rng, a.batch, a.patch)
+        x, y = batch(pool, rng, a.batch, a.patch, a.degrade)
         loss = loss_fn(net(x), y)
         opt.zero_grad(); loss.backward(); opt.step(); sch.step()
         acc += loss.item()

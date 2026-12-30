@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.1.24
+- AI upscaling retrained with some noisy and JPEG-compressed input (same network size, so the same GPU cost). Engine, x2, CPU:
+  noisy input +0.4 to +0.85 dB, compressed input +0.1 to +0.3 dB over 0.1.22. Cost: clean photos 39.40 -> 39.16 dB; clean text,
+  shapes and game-like pictures within 0.07 dB. Not run on a real GPU or a game.
+
 ## 0.1.22
 - FPS limiter for the frames AETHERFRAME shows (window, `--fps-limit`). It cannot limit how many frames the game renders.
 - HUD protection can be switched off (window, `--no-hud`); HUD and limit are saved in the per-game profile.
