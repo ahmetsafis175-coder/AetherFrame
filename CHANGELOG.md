@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.1.21
+## 0.1.22
 - FPS limiter for the frames AETHERFRAME shows (window, `--fps-limit`). It cannot limit how many frames the game renders.
 - HUD protection can be switched off (window, `--no-hud`); HUD and limit are saved in the per-game profile.
 - Live controls: Ctrl+Alt+PageUp/PageDown (x2..x8), Home (HUD protection), End (FPS limit); saved for the game and listed on the on-screen display.
